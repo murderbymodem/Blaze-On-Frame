@@ -38,6 +38,7 @@ inline constexpr std::uint32_t kPauseFlag = 0x004885C0u;
 inline constexpr std::uint32_t kStepCounter = 0x004886F4u;  // counts even while paused
 inline constexpr std::uint32_t kPads = 0x00482C30u, kPadSize = 50u, kPadCount = 2u;
 inline constexpr std::uint32_t kPadPressed = 4u, kPadRepeat = 6u;
+inline constexpr std::uint32_t kSpareMatrix = 0x00451A40u + 6 * 64u;  // of a camera that missions do not use
 inline constexpr std::uint32_t kPlayerView = 0x00451A40u;   // view matrix of camera 0
 inline constexpr double kStepsPerSecond = 60.0;
 inline constexpr double kMostSteps = 3.0;                   // for one picture, before the game slows down
@@ -113,7 +114,11 @@ public:
         without_head_ = inverse(g_view_pose);
         view_ = get<Matrix>(kPlayerView) * without_head_;
         if (!have_previous_view_ || is_cut(previous_view_, view_)) blend_ = 1.0f;
-        if (blend_ < 1.0f || g_head.active) change(kPlayerView, seen(blend_ < 1.0f ? mix(previous_view_, view_) : view_));
+        zoom_ = zoom_wanted(ram_);
+        g_zoom = blend_ < 1.0f ? previous_zoom_ + (zoom_ - previous_zoom_) * blend_ : zoom_;
+        fog_ = get<float>(kLensTable + kLensFog);
+        put(kLensTable + kLensFog, fog_ / g_zoom);  // what comes closer stays as hazy as it was
+        if (blend_ < 1.0f || g_head.active || g_zoom != 1.0f) change(kPlayerView, seen(zoomed(blend_ < 1.0f ? mix(previous_view_, view_) : view_)));
     }
 
     // An object is about to be drawn. `list` is the draw list, `offset` the
@@ -130,7 +135,10 @@ public:
         const Matrix now = in_cockpit_ ? stored : stored * without_head_;
         const Place place{now, world_position(now, view_)};
         if (!extra_) current_[object].push_back(place);  // becomes previous_ at the step that follows
-        if (shared != changed_.end()) return;
+        if (shared != changed_.end()) {
+            if (lit_.contains(at)) cut_off(entry_at, entry);
+            return;
+        }
         const Matrix *before = blend_ < 1.0f ? earlier(object, place) : nullptr;
         const Matrix place_now = before ? mix(*before, now) : now;
         if (in_cockpit_ && g_lens.active()) {
@@ -143,9 +151,25 @@ public:
         else if (g_lens.active() && own_gun(now)) {
             entries_.emplace_back(entry_at, entry);
             put(entry_at, entry | (0x1Full << 42));
-            change(at, seen(moved_back(place_now)));
+            change(at, seen(aside(moved_back(place_now))));
+        }
+        else if (!in_cockpit_ && g_zoom != 1.0f) {
+            // Cut off at the picture's edges, as it reaches further out now. Its light must not change.
+            cut_off(entry_at, entry);
+            change(at, seen(zoomed(place_now)));
+            lit_.emplace(at, seen(place_now));
         }
         else if (before || g_head.active) change(at, seen(place_now));
+    }
+
+    // The object got its matrix twice, for its shape and for its light.
+    void light_object(std::uint32_t object) {
+        if (!drawing_ || lit_.empty()) return;
+        const auto found = lit_.find(get<std::uint32_t>(object + 92u));
+        if (found == lit_.end()) return;
+        if (changed_.contains(kSpareMatrix)) put(kSpareMatrix, found->second);
+        else change(kSpareMatrix, found->second);
+        put(object + 92u, kSpareMatrix);
     }
 
     // The world is drawn; the cockpit's instruments follow.
@@ -160,14 +184,17 @@ public:
         times_.mark(!running_ ? Times::kOther : extra_ ? Times::kExtraDraw : Times::kStepDraw);
         if (!drawing_) return;
         drawing_ = false;
+        put(kLensTable + kLensFog, fog_);
         for (const auto &[at, original] : changed_) put(at, original);
         changed_.clear();
+        lit_.clear();
         for (const auto &[at, original] : entries_) put(at, original);
         entries_.clear();
         time_ = next_time_;
         if (!extra_) {
             previous_ = std::move(current_);
             previous_view_ = view_;
+            previous_zoom_ = zoom_;
             have_previous_view_ = true;
             ++steps_;
         }
@@ -280,6 +307,19 @@ private:
     }
 
     // From the pilot's seat to the head. The renderer does the rest, for each eye.
+    // Asks the game to cut the object off at the picture's edges and at the eye.
+    void cut_off(std::uint32_t entry_at, std::uint64_t entry) {
+        entries_.emplace_back(entry_at, entry);
+        put(entry_at, entry | (0x1Full << 42));
+    }
+    static Matrix zoomed(const Matrix &m) {
+        return closer(m, g_zoom);
+    }
+    // The gun leaves the view when zooming in, as in the original, but keeps its shape.
+    static Matrix aside(Matrix m) {
+        m.m[12] *= g_zoom, m.m[13] *= g_zoom;
+        return m;
+    }
     static Matrix seen(const Matrix &m) { return g_head.active ? m * g_head.matrix : m; }
 
     // The compass and the two ladders beside the view belong to the flat texts and
@@ -404,6 +444,7 @@ private:
     }
 
     void stop() {
+        g_zoom = 1.0f;
         ps2::g_eye_pictures = false;
         ps2::g_field_rate = 0;
         ps2::g_paced_by_headset = false;
@@ -498,8 +539,10 @@ private:
     Matrix view_{}, previous_view_{};
     Vector cockpit_{}, previous_cockpit_{};
     bool have_cockpit_ = false;
+    float zoom_ = 1.0f, previous_zoom_ = 1.0f, fog_ = 0.0f;
     std::unordered_map<std::uint32_t, std::vector<Place>> previous_, current_;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> entries_;  // draw list entries, the same way
+    std::unordered_map<std::uint32_t, Matrix> lit_;      // while zoomed in: the matrix for the light of what has its own there
     std::unordered_map<std::uint32_t, Matrix> changed_;  // where, and what the game had there
 };
 

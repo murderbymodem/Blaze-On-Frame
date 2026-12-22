@@ -389,6 +389,25 @@ Without a headset: `GGB_STEREO=0.32` sets half the distance between the eyes,
 `GGB_EYES=<folder>,<number>,<every>` writes both eyes' pictures, `GGB_LENS=50,50,50,50` sets the lens
 (degrees left, right, up, down), `GGB_LOOK=yaw,pitch,roll` turns the head.
 
+### The zoom (Triangle)
+
+The game narrows its lens from 55 to 10 degrees within half a second (`0x00489640`), which
+magnifies the world six times. The headset's lens cannot change, so:
+
+- The world comes that much closer, along the aim only and before the head's turn
+  (`closer()` in `src/free_look.hpp`). Straight ahead that gives the original's picture
+  exactly, and looking around stays 1:1. Magnifying the head's movements would make people sick.
+- Closer rather than larger, so that the game's own culling, smoke and marks still fit.
+- An object has two matrix pointers: `+88` for its shape, `+92` for its light. The light keeps
+  the matrix without zoom, else everything is lit wrongly. Only the path with clipping looks
+  at the second one, so all objects take that path while zoomed.
+- The haze is `8000 / distance` (lens table `+192`), so it is divided by the zoom.
+- The gun slides out of view, as in the original. Marks more than 70 degrees off the aim are left out.
+- `0x002127B8` lays the last picture over the new one, as a blur while zooming. In a headset
+  that is the other eye's picture, which shook the view; it is skipped there.
+
+Without zoom, the pictures are the same to the last pixel as before this was added.
+
 ### The controllers in the cockpit
 
 Not part of the original (`controllers` in `settings.txt`, `GGB_CONTROLLERS=1`).
@@ -450,7 +469,8 @@ project. Three changes to PCSX2's code, in `patches/3-headset.patch`:
 - [ ] Is the left cockpit gauge yellow or orange on a real PS2?
 - [ ] Do all missions run, and does scenery stay complete in them?
 - [ ] Does the crosshair stay right with the other weapons and while zoomed in?
-- [ ] Are night vision, zoom and explosions drawn correctly?
+- [ ] Is the zoom comfortable in the headset, and does it keep 72 pairs a second?
+- [ ] Are night vision and explosions drawn correctly?
 - [x] Does the headset keep 72 pairs a second with the drawn controllers? Yes (11 minutes, no
   graphics faults).
 - [ ] Do they blend in with the cockpit in the headset since they were drawn as light?

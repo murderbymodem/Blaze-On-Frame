@@ -32,10 +32,14 @@ HOOKS = (
     # the sound effects' mixer: while the game is paused it stops them all
     (GRIFFON, '004090D8', SKIP + 'g_high_rate.extra()'),
     (MAIN, '0022FA70', 'g_high_rate.cockpit_start()'),
+    # the blur while zooming
+    (MAIN, '002127B8', SKIP + 'no_blur()'),
     # the loop that waits for the next refresh
     (MAIN, '00209F70', 'wait_for_refresh(ps2::g_ram, c.budget, [&](auto left) { c.budget = left; })'),
     # the game set the lens of a view (s0)
     (MAIN, '00211B14', 'after_lens(ps2::g_ram, c.r[16].w[0])'),
+    # an object that is cut off at the edges got its matrices; a2 is the object
+    (MAIN, '0020FDEC', 'g_high_rate.light_object(c.r[6].w[0])'),
     # an object is about to be drawn; s2 is the draw list, s1 the offset of its entry
     (MAIN, '0020FD58', 'g_high_rate.draw_object(c.r[18].w[0], c.r[17].w[0])'),
 )

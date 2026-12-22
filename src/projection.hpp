@@ -17,6 +17,7 @@ namespace ggb {
 
 inline constexpr std::uint32_t kLensTable = 0x003D9F90u;
 inline constexpr std::uint32_t kLensCentre = 224u, kLensPixel = 232u, kLensFocal = 240u;  // x and y; x and y; one
+inline constexpr std::uint32_t kLensFog = 192u;  // the haze: this / distance, 255 is clear
 inline constexpr float kPictureWidth = 640.0f, kPictureHeight = 448.0f;
 
 // Tangents of the angles from straight ahead to the picture's edges, all
@@ -58,6 +59,25 @@ inline float hud_scale() {
     if (!g_lens.active()) return 1.0f;
     return wanted > 0.0f ? wanted : std::fmin(1.4f, frame_scale());
 }
+
+// The player's zoom: the game narrows its lens from 55 to 10 degrees (Triangle).
+// The headset's lens cannot change, so the world outside comes so many times
+// closer instead, straight along the aim and before the head turns: it fills the same
+// part of the picture as in the original, the cockpit stays as it is, and looking around
+// feels the same as ever. 1: no zoom.
+inline float g_zoom = 1.0f;
+inline constexpr std::uint32_t kPlayerFov = 0x00489640u, kPlayerCamera = 0x00489648u, kCockpitHidden = 0x00489650u;
+inline float zoom_wanted(const std::uint8_t *ram) {
+    std::uint32_t camera, hidden;
+    float degrees;
+    std::memcpy(&camera, ram + kPlayerCamera, 4), std::memcpy(&hidden, ram + kCockpitHidden, 4), std::memcpy(&degrees, ram + kPlayerFov, 4);
+    if (!g_lens.active() || camera != 1u || hidden || !(degrees > 5.0f && degrees < 54.99f)) return 1.0f;
+    return std::tan(27.5f * 3.14159265f / 180.0f) / std::tan(degrees * 3.14159265f / 360.0f);
+}
+
+// The game's blur while zooming lays its last picture over the new one. In a headset that is
+// the other eye's, seen from another place. True: leave it out.
+inline bool no_blur() { return g_lens.active(); }
 
 // The lens that flat drawings are placed with in a wider picture.
 inline float flat_focal_x() { return kGameFocalX / hud_scale(); }

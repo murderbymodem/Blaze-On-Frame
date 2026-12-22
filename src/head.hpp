@@ -33,8 +33,14 @@ inline Matrix operator*(const Matrix &a, const Matrix &b) {
 // The inverse of a rotation and translation.
 inline Matrix inverse(const Matrix &a) {
     Matrix r = kIdentity;
+    const auto minor = [&](int i, int j) {  // of the 3 x 3 part, with its sign
+        const int i1 = (i + 1) % 3, i2 = (i + 2) % 3, j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+        return a.m[i1 * 4 + j1] * a.m[i2 * 4 + j2] - a.m[i1 * 4 + j2] * a.m[i2 * 4 + j1];
+    };
+    const float size = a.m[0] * minor(0, 0) + a.m[1] * minor(0, 1) + a.m[2] * minor(0, 2);
+    const bool turned = std::fabs(size - 1.0f) < 1e-3f;  // and nothing else: then this is exact
     for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) r.m[i * 4 + j] = a.m[j * 4 + i];
+        for (int j = 0; j < 3; ++j) r.m[i * 4 + j] = turned ? a.m[j * 4 + i] : minor(j, i) / size;
     for (int j = 0; j < 3; ++j) r.m[12 + j] = -(a.m[12] * r.m[j] + a.m[13] * r.m[4 + j] + a.m[14] * r.m[8 + j]);
     return r;
 }
