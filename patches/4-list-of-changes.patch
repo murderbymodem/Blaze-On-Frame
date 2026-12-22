@@ -1,0 +1,57 @@
+diff --git a/CHANGES-BLAZE-ON-FRAME.txt b/CHANGES-BLAZE-ON-FRAME.txt
+new file mode 100644
+index 0000000..0a1b4d6
+--- /dev/null
++++ b/CHANGES-BLAZE-ON-FRAME.txt
+@@ -0,0 +1,37 @@
++Changes by Blaze on Frame
++==============================
++
++This is a changed copy of ps2-native-recomp, commit
++265be956a342a7da756eff627d2e4d972e4cf1ad of 2026-12-20
++(https://github.com/exoteric33/ps2-native-recomp), and with it of the graphics
++part of PCSX2 v2.8.2 (https://github.com/PCSX2/pcsx2).
++
++The files below were changed by the Blaze on Frame project, on 2026-12-21
++and 2026-12-22. The changes are under the GNU General Public License, version 3.
++The originals' authors have nothing to do with them.
++
++PCSX2's files (pcsx2-gs/pcsx2/GS)
++  GSState.cpp                         moves each point of the scene sideways by its distance, for each eye
++  Renderers/HW/GSRendererHW.cpp       pictures that nobody sees are not drawn; replaced textures use their smaller copies
++  Renderers/Common/GSDevice.cpp       needs no window's surface while the headset shows the picture
++  Renderers/HW/GSTextureReplacements.cpp, GSTextureReplacementLoaders.cpp
++                                      PNG files again; nearly opaque values are limited; smaller copies are made;
++                                      unpacked textures do not stay in memory
++  Renderers/Vulkan/GSDeviceVK.cpp, GSDeviceVK.h
++                                      works on the headset's device and hands it the picture; waits for an index buffer
++                                      that was copied; names the target that a shader reads also with framebuffer fetch;
++                                      a lost device ends the program
++  Renderers/Vulkan/ggb_xr_link.hpp, ggb_overlay.hpp
++                                      new: the link to the headset, and the flat drawings in front of the pilot
++
++ps2-native-recomp's files
++  CMakeLists.txt                      takes in cmake/headset.cmake of our project
++  host/main.cpp, host/window.cpp      the headset's controllers and clock; the refresh rate can change
++  host/headset_pad.hpp                new
++  recomp/main.cpp                     looks for functions up to the last return of a file
++  runtime/include/ps2/system.hpp, runtime/src/system.cpp
++                                      the refresh rate and the console's speed can change
++  runtime/src/dispatch.cpp, interp.cpp
++                                      code without a translation is interpreted, not translated during play
++  runtime/src/gs/backend.hpp, gs.cpp, pcsx2/wire.cpp
++                                      keeps a picture's commands and draws them again for the other eye
+diff --git a/pcsx2-gs/CHANGES.txt b/pcsx2-gs/CHANGES.txt
+index 54d7f1c..09953f4 100644
+--- a/pcsx2-gs/CHANGES.txt
++++ b/pcsx2-gs/CHANGES.txt
+@@ -6,6 +6,9 @@ each with its license file or header: fmt (MIT), fast_float (MIT / Apache-2.0 /
+ Vulkan headers (Apache-2.0 / MIT), Vulkan Memory Allocator (MIT, in its header), xxHash (BSD-2, in its header),
+ IconsFontAwesome.h (zlib), shaderc headers (Apache-2.0).
+ 
++This copy was changed again, on 2026-12-21 and 2026-12-22, by the Blaze on Frame project:
++../CHANGES-BLAZE-ON-FRAME.txt says which files and how.
++
+ Files are copied by import.py and unchanged, except the ones below (changed 2026-12-14 to 2026-12-17 by the ps2-native-recomp project). Every change is
+ marked with "ps2-native-recomp" in the file; PCSX2_GS_LIBRARY is defined when we build it, so without it the files behave as in PCSX2.
+ 

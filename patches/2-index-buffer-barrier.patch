@@ -1,0 +1,15 @@
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+index 3232ae2..ec80e8a 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+@@ -2109,6 +2109,10 @@ bool GSDeviceVK::AllocatePreinitializedGPUBuffer(u32 size, VkBuffer* gpu_buffer,
+ 	fill_callback(cpu_ai.pMappedData);
+ 	vmaFlushAllocation(m_allocator, cpu_allocation, 0, size);
+ 	vkCmdCopyBuffer(GetCurrentInitCommandBuffer(), cpu_buffer, *gpu_buffer, 1, &buf_copy);
++
++	// The first draws must not read the buffer before the copy is done (Blaze on Frame).
++	const VkMemoryBarrier copied = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT};
++	vkCmdPipelineBarrier(GetCurrentInitCommandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &copied, 0, nullptr, 0, nullptr);
+ 	DeferBufferDestruction(cpu_buffer, cpu_allocation);
+ 	return true;
+ }

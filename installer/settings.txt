@@ -1,0 +1,13 @@
+# Settings of Blaze on Frame. They count from the next start.
+
+# How sharp the picture is: 1 (as on the PS2) to 6. 3 runs well on the Steam Frame.
+resolution = 3
+
+# The HD textures, if they are installed: yes or no.
+textures = yes
+
+# The stick that moves the mech: right (as on the PS2) or left. The other one aims.
+move_stick = right
+
+# Graphics: auto is the normal way. careful is slower, only for trying.
+graphics = auto

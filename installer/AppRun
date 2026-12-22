@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Starts the installer's window.
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+game="${XDG_DATA_HOME:-$HOME/.local/share}/blaze-on-frame"
+before="${XDG_DATA_HOME:-$HOME/.local/share}/gungriffon-blaze-vr"  # the name until December 2026
+[ -e "$game" ] || [ ! -e "$before/play.sh" ] || game="$before"
+mkdir -p "$game/logs"
+if [ "$(uname -m)" != aarch64 ] && [ -z "${GGB_ANY_CPU:-}" ]; then
+  echo "This is for the Steam Frame (ARM64). This computer is $(uname -m)." >&2; exit 1
+fi
+{ echo "--- $(date), version $(cat "$here/kit/game/version.txt"), $(uname -srm)"; } >> "$game/logs/setup.txt"
+unset LD_LIBRARY_PATH LD_PRELOAD
+. "$here/kit/game/libraries.sh"
+links="$(mktemp -d)"
+trap 'rm -rf "$links"' EXIT
+use_libraries "$here/kit/game/lib" "$links" >> "$game/logs/setup.txt"
+"$here/gui" "$here/kit" "$game" "$here/font.bin" 2> >(tee -a "$game/logs/setup.txt" >&2)

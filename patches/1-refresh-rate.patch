@@ -1,0 +1,75 @@
+diff --git a/host/window.cpp b/host/window.cpp
+index 6395428..70dec6f 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1538,6 +1538,11 @@ void wait_until(std::uint64_t target) {
+     }
+ }
+ 
++double field_rate() {
++    if (const std::uint32_t rate = ps2::g_field_rate.load(std::memory_order_relaxed)) return rate;
++    return ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0;
++}
++
+ void pace() {
+     if (no_limit()) return;
+     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
+@@ -1546,7 +1551,7 @@ void pace() {
+         const double started = audio_seconds();
+         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);
+-        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
++        const auto period = static_cast<std::uint64_t>(frequency / field_rate() * (1.0 + steer));
+         const std::uint64_t now = SDL_GetPerformanceCounter();
+         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
+         if (g_last && now < g_last + 2 * period) {
+@@ -1581,7 +1586,7 @@ void pace() {
+         return;
+     }
+     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
+-    const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
++    const std::uint64_t period = static_cast<std::uint64_t>(static_cast<double>(frequency) / field_rate());  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
+     const std::uint64_t now = SDL_GetPerformanceCounter();
+     if (g_last && now - g_last < period) {
+         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+index 19d9f5b..16971df 100644
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include "cpu.hpp"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <functional>
+ #include <string>
+@@ -103,6 +104,8 @@ struct Options {
+ };
+ 
+ extern Options g_options;
++// Refreshes a second while a game runs faster than its TV standard (Blaze on Frame); 0 is the standard's own rate.
++extern std::atomic<std::uint32_t> g_field_rate;
+ 
+ struct ThreadContext {
+     Reg128 r[32];
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index 9799159..f739bad 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -65,6 +65,7 @@ namespace ps2 {
+ 
+ Cpu g_cpu;
+ Options g_options;
++std::atomic<std::uint32_t> g_field_rate{0};
+ 
+ bool frame_capture_requested(std::uint64_t frame) {
+     if (g_options.frame_every && frame % g_options.frame_every == 0) return true;
+@@ -165,6 +166,7 @@ void refill(Cpu &c) {
+ // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
+ // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
+ std::uint64_t frame_cycles(std::uint64_t field) {
++    if (const std::uint32_t rate = g_field_rate.load(std::memory_order_relaxed)) return kEeClock / rate;
+     if (g_options.pal) return kEeClock / 50u;
+     constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
+     const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields

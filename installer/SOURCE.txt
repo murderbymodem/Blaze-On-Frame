@@ -1,0 +1,16 @@
+Where the source is
+===================
+
+This is Blaze on Frame, version @VERSION@.
+
+The complete source of this program, of ps2-native-recomp and PCSX2's renderer as
+changed for it, and of the bundled libraries under the GPL and the LGPL is one file,
+beside the AppImage on the page where it is published, at no charge:
+
+  https://github.com/murderbymodem/Blaze-On-Frame/releases
+  BlazeOnFrame-source-@VERSION@.tar
+
+If you pass the AppImage on, pass that file on too, or say where it is.
+
+You may use, study, change and share this program under the GNU General Public License,
+version 3 (GPL-3.0.txt). The game made from your disc is not covered: do not share it.

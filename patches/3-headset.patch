@@ -1,0 +1,1373 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e66ef2e..b74a6e7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -974,6 +974,12 @@ if(PS2_GENERATED)
+         ps2_link_pcsx2_gs(ps2run)
+         target_compile_definitions(ps2run PRIVATE PS2_GS_PCSX2)  # host/main.cpp offers it to the runtime; PS2_GS=pcsx2 takes it
+     endif()
++    if(NOT PS2_EXTRA AND EXISTS "${CMAKE_SOURCE_DIR}/../../cmake/headset.cmake")
++        set(PS2_EXTRA "${CMAKE_SOURCE_DIR}/../../cmake/headset.cmake")
++    endif()
++    if(PS2_EXTRA)
++        include("${PS2_EXTRA}")  # Blaze on Frame: cmake/headset.cmake
++    endif()
+     if(WIN32 AND PS2_PRESENT_CAPTURE)
+         target_sources(ps2run PRIVATE tests/present_capture.cpp)  # for our own tests: PS2_CAPTURE_DIR=<folder> saves what the window is handed
+         target_compile_definitions(ps2run PRIVATE PS2_PRESENT_CAPTURE)
+diff --git a/host/headset_pad.hpp b/host/headset_pad.hpp
+new file mode 100644
+index 0000000..8b78063
+--- /dev/null
++++ b/host/headset_pad.hpp
+@@ -0,0 +1,20 @@
++#pragma once
++
++// A headset's two controllers, played as the console's first pad. Filled in by code outside this project, if there is any
++// (Blaze on Frame: src/xr.cpp).
++
++#include <cstdint>
++
++namespace headset_pad {
++
++struct State {
++    std::uint16_t pressed = 0;                // the console's button bits
++    int lx = 0, ly = 0, rx = 0, ry = 0;       // sticks as SDL gives them: -32768..32767, down is positive
++};
++
++inline bool (*g_present)() = nullptr;                           // a headset is there: the game needs no window
++inline bool (*g_read)(State &) = nullptr;                       // false: no controllers to read now
++inline void (*g_rumble)(double strong, bool weak) = nullptr;    // for the next 200 ms
++inline bool (*g_leaving)() = nullptr;                           // the headset's system asked the game to end
++
++}  // namespace headset_pad
+diff --git a/host/main.cpp b/host/main.cpp
+index ce8f72e..199df36 100644
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -1071,7 +1071,9 @@ int main(int argc, char **argv) {
+     // The libraries go next to the game like the vector programs'; entries.txt and overlays\ of the game folder get what was found.
+     {
+         const std::string setting = ps2::os::env("PS2_EE_LIVE");
+-        if (setting != "0" && setting != "off" && (window || !setting.empty() || use_self_bundle)) {
++        // Blaze on Frame: only when asked. Such code takes the place of the translated game, and with it of what puts the game into
++        // the headset. The interpreter runs what the build lacks (dispatch.cpp).
++        if (setting != "0" && setting != "off" && !setting.empty()) {
+             std::string cache = setting.empty() || setting == "1" || setting == "on" ? ps2::os::utf8(data_dir / "ee-live") : setting;
+             if (use_self_bundle && (setting.empty() || setting == "1" || setting == "on")) {
+                 const std::string packed = ps2::disc::ensure_bundle_live_cache("ee-live");  // libraries packed with the game
+diff --git a/host/window.cpp b/host/window.cpp
+index 70dec6f..4f27f41 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -1,5 +1,6 @@
+ #include "window.hpp"
+ #include "big_stack_thread.hpp"
++#include "headset_pad.hpp"
+ #include "stick_map.hpp"
+ 
+ #include "ps2/system.hpp"
+@@ -260,6 +261,22 @@ void stick(SDL_GameController *pad, SDL_GameControllerAxis ax, SDL_GameControlle
+     if (y == 0x80) y = py;
+ }
+ 
++// The headset's controllers rumble with port 1's motors.
++void headset_rumble() {
++    static double last_strong = 0;
++    static bool last_weak = false;
++    static Uint32 sent = 0;
++    const std::uint16_t motors = ps2::pad_rumble(0);
++    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
++    const bool weak = motors & 1u, on = strong > 0.0 || weak;
++    const Uint32 now = SDL_GetTicks();
++    if (std::fabs(strong - last_strong) <= 0.08 && weak == last_weak && (!on || now - sent < 100)) return;
++    last_strong = strong;
++    last_weak = weak;
++    sent = now;
++    headset_pad::g_rumble(strong, weak);
++}
++
+ void rumble(int port) {
+     static double last_strong[4] = {};
+     static bool last_weak[4] = {};
+@@ -799,6 +816,31 @@ void poll_port(int port) {
+     std::uint8_t l2 = 0xFF, r2 = 0xFF;
+     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
+     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
++    // The headset's system may hand its controllers over a second time, as an ordinary pad with other buttons. While they are in use
++    // here, no other pad counts.
++    static Uint32 headset_used = 0;  // when, if ever
++    static bool headset_seen = false;
++    headset_pad::State held;
++    const bool in_headset = port == 0 && headset_pad::g_read && headset_pad::g_read(held);
++    if (in_headset && (held.pressed || std::abs(held.lx) + std::abs(held.ly) + std::abs(held.rx) + std::abs(held.ry) > 6000)) {
++        headset_used = SDL_GetTicks();
++        headset_seen = true;
++    }
++    // Its sticks alone count from their first push on. Until then they may only arrive the other way.
++    static bool headset_sticks = false;
++    if (in_headset && std::abs(held.lx) + std::abs(held.ly) + std::abs(held.rx) + std::abs(held.ry) > 6000) headset_sticks = true;
++    if (headset_seen && SDL_GetTicks() - headset_used < 10000) {
++        if (pad && !headset_sticks) {
++            stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
++            stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
++            static bool told = false;
++            if (!told && (lx < 0x40 || lx > 0xC0 || ly < 0x40 || ly > 0xC0 || rx < 0x40 || rx > 0xC0 || ry < 0x40 || ry > 0xC0)) {
++                told = true;
++                std::fprintf(stderr, "[pad] the headset's sticks arrive as an ordinary pad's\n");
++            }
++        }
++        pad = nullptr;
++    }
+     if (pad) {
+         for (const PadBinding &b : kPadButtons)
+             if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+@@ -832,6 +874,26 @@ void poll_port(int port) {
+         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
+         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
+     }
++    if (port == 0 && headset_pad::g_read) {
++        if (in_headset) {
++            pressed |= held.pressed;
++            // The stick that is pushed further counts: another pad at rest may read 0x7F and must not hold the headset's back.
++            const auto further = [](int vx, int vy, std::uint8_t &x, std::uint8_t &y) {
++                std::uint8_t hx, hy;
++                stick_map::to_bytes(vx, vy, hx, hy);
++                const auto push = [](std::uint8_t a, std::uint8_t b) { return std::max(std::abs(a - 0x80), std::abs(b - 0x80)); };
++                if (push(hx, hy) >= push(x, y)) x = hx, y = hy;
++            };
++            further(held.lx, held.ly, lx, ly);
++            further(held.rx, held.ry, rx, ry);
++        }
++        headset_rumble();
++        static bool told = false;
++        if (headset_pad::g_leaving() && !told) {
++            told = true;
++            ps2::halt("the headset ended the game");
++        }
++    }
+     if (g_menu.is_open()) g_block_input[port] = true;
+     if (g_block_input[port]) {
+         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
+@@ -1545,6 +1607,17 @@ double field_rate() {
+ 
+ void pace() {
+     if (no_limit()) return;
++    // Said anew for every picture: a loop of the game that shows none in the headset is paced by the clock.
++    const bool by_headset = ps2::g_paced_by_headset.exchange(false, std::memory_order_relaxed);
++    if (by_headset) {
++        if (g_audio) {
++            g_pipe->frame(audio_seconds());
++            g_pipe->note_wait(0.0);
++            note_audio();
++        }
++        g_last = 0;
++        return;
++    }
+     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
+     if (g_audio && !audio_paced() && !stuck) {
+         g_pipe->frame(audio_seconds());
+@@ -1963,6 +2036,8 @@ bool open_window(bool fullscreen) {
+     g_beep_on = no_beep.empty() || no_beep == "0";
+     g_pad_log = !pad_log.empty() && pad_log != "0";
+     if (!script.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++    // In a headset a window would only be in the way, and there may be nothing to show one on.
++    if (headset_pad::g_present && headset_pad::g_present() && !std::getenv("SDL_VIDEODRIVER")) SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+         return false;
+@@ -2274,6 +2349,8 @@ int run_window(const std::function<int()> &emulate) {
+         ps2::wake_render_thread();
+     });
+     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> copy = show_pixels, none;
++    // With a headset nobody looks at a window: reading every picture back for it only holds the graphics chip up.
++    const bool unseen = headset_pad::g_present && headset_pad::g_present();
+     while (!done.load()) {
+         if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: the window's own event handling
+             const auto p0 = WaitLog::Clock::now();
+@@ -2285,14 +2362,14 @@ int run_window(const std::function<int()> &emulate) {
+         }
+         window_stage("drawing the pictures of the emulation (render_pending)");
+         if (!waits().on) {
+-            if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
++            if (ps2::render_pending(g_gpu_present, g_gpu_present || unseen ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
+                 window_stage("waiting for the emulation to post work (wait_render_work)");
+                 ps2::wait_render_work(4);
+             }
+             continue;
+         }
+         const auto t0 = WaitLog::Clock::now();
+-        const bool idle = ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle;
++        const bool idle = ps2::render_pending(g_gpu_present, g_gpu_present || unseen ? none : copy, show_speed, 8.0) == ps2::Rendered::idle;
+         const auto t1 = WaitLog::Clock::now();
+         if (idle) {
+             window_stage("waiting for the emulation to post work (wait_render_work)");
+diff --git a/pcsx2-gs/pcsx2/GS/GSState.cpp b/pcsx2-gs/pcsx2/GS/GSState.cpp
+index 3c4cc82..4e00a45 100644
+--- a/pcsx2-gs/pcsx2/GS/GSState.cpp
++++ b/pcsx2-gs/pcsx2/GS/GSState.cpp
+@@ -94,6 +94,10 @@ constexpr int GSState::GetSaveStateSize(int version)
+ 	return size;
+ }
+ 
++// Blaze on Frame: how far the eye being drawn moves a point of the scene to the side, in sixteenths of a pixel per unit of depth.
++// The game's depth is 2^24 / distance for all of its scene, and 0 for flat drawings (runtime/src/gs/pcsx2/wire.cpp).
++float ggb_eye_shift = 0.0f;
++
+ GSState::GSState()
+ 	: m_vt(this)
+ {
+@@ -5852,6 +5856,12 @@ __forceinline void GSState::VertexKick(u32 skip)
+ 		return;
+ 	}
+ 
++	if (ggb_eye_shift != 0.0f && m_v.XYZ.Z != 0 && m_v.XYZ.Z < 0xFFFF00 && prim != GS_SPRITE) [[unlikely]]
++	{
++		const float to = static_cast<float>(m_v.XYZ.X) + static_cast<float>(m_v.XYZ.Z) * ggb_eye_shift;
++		m_v.XYZ.X = static_cast<u16>(std::lround(std::clamp(to, 0.0f, 65535.0f)));
++	}
++
+ 	if (GSConfig.UserHacks_DrawBuffering)
+ 		if (CheckOverlapVerts(n))
+ 			Flush(CONTEXTCHANGE);
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/Common/GSDevice.cpp b/pcsx2-gs/pcsx2/GS/Renderers/Common/GSDevice.cpp
+index f2bf7b0..c98ac8a 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/Common/GSDevice.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/Common/GSDevice.cpp
+@@ -415,8 +415,13 @@ bool GSDevice::AcquireWindow(bool recreate_window)
+ 	return true;
+ }
+ 
++extern bool ggb_headset_shows; // Blaze on Frame
++
+ bool GSDevice::ShouldSkipPresentingFrame()
+ {
++	if (ggb_headset_shows)
++		return true;
++
+ 	// Only needed with FIFO.
+ 	if (!m_allow_present_throttle || m_vsync_mode != GSVSyncMode::FIFO)
+ 		return false;
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index 98483f2..c34848a 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -2756,8 +2756,12 @@ void GSRendererHW::RoundSpriteOffset()
+ 	}
+ }
+ 
++bool ggb_discard = false; // Blaze on Frame: this picture is not shown to anyone, only the game's world moves on
++
+ void GSRendererHW::Draw()
+ {
++	if (ggb_discard)
++		return;
+ 	static u32 num_skipped_channel_shuffle_draws = 0;
+ 	GSVertexBuff& vtx_buff = *m_vertex;
+ 	GSIndexBuff& idx_buff = *m_index;
+@@ -7980,7 +7984,7 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
+ 	const bool shader_emulated_sampler = tex->m_palette || (tex->m_target && !m_conf.ps.shuffle && cpsm.fmt != 0) ||
+ 	                                     complex_wms_wmt || psm.depth || target_region;
+ 	const bool can_trilinear = !tex->m_palette && !tex->m_target && !m_conf.ps.shuffle;
+-	const bool trilinear_manual = need_mipmap && GSConfig.HWMipmap;
++	bool trilinear_manual = need_mipmap && GSConfig.HWMipmap;
+ 
+ 	bool bilinear = m_vt.IsLinear();
+ 	int trilinear = 0;
+@@ -8017,6 +8021,16 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
+ 			break;
+ 	}
+ 
++	// Blaze on Frame: replaced textures always have smaller copies (MakeSmallerCopies). The scene uses them,
++	// and so does what has levels of its own in the game: the pack has only the largest of them.
++	if (can_trilinear && tex->m_from_hash_cache && tex->m_from_hash_cache->is_replacement && tex->m_texture->GetMipmapLevels() > 1 &&
++		(trilinear_manual || (!trilinear && bilinear && m_vt.m_primclass == GS_TRIANGLE_CLASS && !PRIM->FST)))
++	{
++		trilinear_manual = false;
++		trilinear = static_cast<u8>(GS_MIN_FILTER::Linear_Mipmap_Linear);
++		trilinear_auto = true;
++	}
++
+ 	// 1 and 0 are equivalent
+ 	m_conf.ps.wms = (wms & 2 || target_region) ? wms : 0;
+ 	m_conf.ps.wmt = (wmt & 2 || target_region) ? wmt : 0;
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
+index 49d0ec4..e60aa84 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
+@@ -11,9 +11,7 @@
+ #include "GS/Renderers/HW/GSTextureReplacements.h"
+ 
+ #include <csetjmp>
+-#ifndef PCSX2_GS_LIBRARY // ps2-native-recomp: no libpng
+-#include <png.h>
+-#endif
++#include <png.h> // Blaze on Frame: with libpng after all (cmake/headset.cmake links it)
+ 
+ struct LoaderDefinition
+ {
+@@ -21,15 +19,11 @@ struct LoaderDefinition
+ 	GSTextureReplacements::ReplacementTextureLoader loader;
+ };
+ 
+-#ifndef PCSX2_GS_LIBRARY // ps2-native-recomp: no libpng
+ static bool PNGLoader(const std::string& filename, GSTextureReplacements::ReplacementTexture* tex, bool only_base_image);
+-#endif
+ static bool DDSLoader(const std::string& filename, GSTextureReplacements::ReplacementTexture* tex, bool only_base_image);
+ 
+ static constexpr LoaderDefinition s_loaders[] = {
+-#ifndef PCSX2_GS_LIBRARY // ps2-native-recomp: no libpng
+ 	{"png", PNGLoader},
+-#endif
+ 	{"dds", DDSLoader},
+ };
+ 
+@@ -152,7 +146,7 @@ static void ConvertTexture_R8G8B8(u32 width, u32 height, std::vector<u8>& data,
+ // PNG Handlers
+ ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+ 
+-#ifndef PCSX2_GS_LIBRARY // ps2-native-recomp: no libpng
++#if 1
+ bool PNGLoader(const std::string& filename, GSTextureReplacements::ReplacementTexture* tex, bool only_base_image)
+ {
+ 	png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+index 41c98ca..4af187f 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+@@ -625,10 +625,58 @@ void GSTextureReplacements::SetReplacementTextureAlphaMinMax(ReplacementTexture&
+ 		default:
+ 			pxAssert(rtex.format == GSTexture::Format::Color);
+ 			rtex.alpha_minmax = GSGetRGBA8AlphaMinMax(rtex.data.data(), rtex.width, rtex.height, rtex.pitch);
++			// Blaze on Frame: enlarging a picture overshoots at its edges. 128 is opaque on the PS2: a little above
++			// it is no wish for more, but makes the renderer blend the whole texture in another way.
++			if (rtex.alpha_minmax.second > 128 && rtex.alpha_minmax.second < 200)
++			{
++				for (u32 y = 0; y < rtex.height; y++)
++				{
++					u8* alpha = rtex.data.data() + static_cast<size_t>(y) * rtex.pitch + 3;
++					for (u32 x = 0; x < rtex.width; x++, alpha += 4)
++						*alpha = std::min<u8>(*alpha, 128);
++				}
++				rtex.alpha_minmax.second = 128;
++			}
+ 			break;
+ 	}
+ }
+ 
++// Blaze on Frame: each half the size of the one before. Without them a large texture flickers far away with every
++// movement of the head. Made here, on the loading thread, as drivers round differently when they do it.
++static void MakeSmallerCopies(GSTextureReplacements::ReplacementTexture& rtex)
++{
++	if (!rtex.mips.empty() || rtex.format != GSTexture::Format::Color)
++		return;
++
++	const int levels = GSDevice::GetMipmapLevelsForSize(static_cast<int>(rtex.width), static_cast<int>(rtex.height));
++	rtex.mips.reserve(levels);
++	const u8* from = rtex.data.data();
++	u32 from_width = rtex.width, from_height = rtex.height, from_pitch = rtex.pitch;
++	for (int level = 1; level < levels; level++)
++	{
++		GSTextureReplacements::ReplacementTexture::MipData& mip = rtex.mips.emplace_back();
++		mip.width = std::max(from_width / 2, 1u);
++		mip.height = std::max(from_height / 2, 1u);
++		mip.pitch = mip.width * 4;
++		mip.data.resize(static_cast<size_t>(mip.pitch) * mip.height);
++		const u32 right = from_width > 1 ? 4 : 0, below = from_height > 1 ? from_pitch : 0;
++		for (u32 y = 0; y < mip.height; y++)
++		{
++			const u8* in = from + static_cast<size_t>(y) * 2 * from_pitch;
++			u8* out = mip.data.data() + static_cast<size_t>(y) * mip.pitch;
++			for (u32 x = 0; x < mip.width; x++, in += 8, out += 4)
++			{
++				for (u32 c = 0; c < 4; c++)
++					out[c] = static_cast<u8>((in[c] + in[c + right] + in[c + below] + in[c + right + below] + 2) / 4);
++			}
++		}
++		from = mip.data.data();
++		from_width = mip.width;
++		from_height = mip.height;
++		from_pitch = mip.pitch;
++	}
++}
++
+ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::LoadReplacementTexture(const TextureName& name, const std::string& filename, bool only_base_image)
+ {
+ 	ReplacementTextureLoader loader = GetLoader(filename);
+@@ -643,6 +691,7 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+ 	}
+ 
+ 	SetReplacementTextureAlphaMinMax(rtex);
++	MakeSmallerCopies(rtex);
+ 
+ 	return rtex;
+ }
+@@ -762,6 +811,7 @@ GSTexture* GSTextureReplacements::CreateReplacementTexture(const ReplacementText
+ 			const ReplacementTexture::MipData& mip = rtex.mips[i];
+ 			tex->Update(GSVector4i(0, 0, static_cast<int>(mip.width), static_cast<int>(mip.height)), mip.data.data(), mip.pitch, i + 1);
+ 		}
++		tex->ClearMipmapGenerationFlag(); // Blaze on Frame: they are all here
+ 	}
+ 
+ 	return tex;
+@@ -796,6 +846,15 @@ void GSTextureReplacements::ProcessAsyncLoadedTextures()
+ 			g_texture_cache->InjectHashCacheTexture(HashCacheKeyFromTextureName(name), tex, it->second.alpha_minmax);
+ 	}
+ 	s_async_loaded_textures.clear();
++
++	// Blaze on Frame: the unpacked pictures stayed in memory for good, and a whole pack can be 40 GB. All that
++	// were asked for are on the graphics chip now, so start again when there are many.
++	constexpr size_t MAX_CACHE_BYTES = 384u << 20;
++	size_t bytes = 0;
++	for (const auto& [name, texture] : s_replacement_texture_cache)
++		bytes += texture.data.size() * 4 / 3; // with the smaller copies
++	if (bytes > MAX_CACHE_BYTES)
++		s_replacement_texture_cache.clear();
+ }
+ 
+ void GSTextureReplacements::DumpTexture(const GSTextureCache::HashCacheKey& hash, const GIFRegTEX0& TEX0,
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+index ec80e8a..a5d479e 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
++++ b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+@@ -6,6 +6,7 @@
+ #include "GS/GSPerfMon.h"
+ #include "GS/GSUtil.h"
+ #include "GS/Renderers/Vulkan/GSDeviceVK.h"
++#include "ggb_xr_link.hpp"
+ #include "GS/Renderers/Vulkan/VKBuilders.h"
+ #include "GS/Renderers/Vulkan/VKShaderCache.h"
+ #include "GS/Renderers/Vulkan/VKSwapChain.h"
+@@ -83,6 +84,9 @@ static constexpr const char* s_required_device_extensions[] = {
+ 	VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+ };
+ 
++// Blaze on Frame: set by src/xr.cpp when the game is to be shown in a headset
++namespace ggb::xr { constinit const Link* g_link = nullptr; }
++
+ GSDeviceVK::GSDeviceVK()
+ {
+ #ifdef ENABLE_OGL_DEBUG
+@@ -131,7 +135,9 @@ VkInstance GSDeviceVK::CreateVulkanInstance(const WindowInfo& wi, OptionalExtens
+ 	}
+ 
+ 	VkInstance instance;
+-	VkResult res = vkCreateInstance(&instance_create_info, nullptr, &instance);
++	// Blaze on Frame: a headset's runtime adds what it needs
++	VkResult res = ggb::xr::g_link ? ggb::xr::g_link->create_instance(&instance_create_info, &instance) :
++	                                 vkCreateInstance(&instance_create_info, nullptr, &instance);
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkCreateInstance failed: ");
+@@ -411,10 +417,14 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 	m_optional_extensions.vk_ext_memory_budget = SupportsExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_calibrated_timestamps =
+ 		SupportsExtension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
+-	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
+-		SupportsExtension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_attachment_feedback_loop_layout =
+ 		SupportsExtension(VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME, false);
++	// GGB_FETCH=0, for trying: draws that read their own target do it as a normal texture with
++	// barriers, as with drivers that cannot read it in rasterization order.
++	static const bool fetch = !std::getenv("GGB_FETCH") || std::atoi(std::getenv("GGB_FETCH")) != 0;
++	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
++		(fetch || !m_optional_extensions.vk_ext_attachment_feedback_loop_layout) &&
++		SupportsExtension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_line_rasterization = SupportsExtension(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_khr_driver_properties = SupportsExtension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+ 
+@@ -666,7 +676,9 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 		Vulkan::AddPointerToChain(&device_info, &fragment_shader_interlock_ext_feature);
+ 	}
+ 
+-	VkResult res = vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
++	const bool headset = ggb::xr::g_link && ggb::xr::g_link->physical_device(m_instance) != VK_NULL_HANDLE; // Blaze on Frame
++	VkResult res = headset ? ggb::xr::g_link->create_device(m_physical_device, &device_info, &m_device) :
++	                                                  vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkCreateDevice failed: ");
+@@ -683,6 +695,8 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 	{
+ 		vkGetDeviceQueue(m_device, m_present_queue_family_index, 0, &m_present_queue);
+ 	}
++	if (headset)
++		ggb::xr::g_link->device_ready(m_instance, m_physical_device, m_device, m_graphics_queue_family_index);
+ 	m_spinning_supported = m_spin_queue_family_index != queue_family_count &&
+ 	                       queue_family_properties[m_graphics_queue_family_index].timestampValidBits > 0 &&
+ 	                       m_device_properties.limits.timestampPeriod > 0;
+@@ -2245,6 +2259,54 @@ bool GSDeviceVK::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
+ 	return true;
+ }
+ 
++// Blaze on Frame: copies the finished picture into an image of the headset and submits that.
++static bool ggb_handed_over = false;
++void ggb_copy_to_headset(VkImage target)
++{
++	ggb_handed_over = true;
++	GSDeviceVK* const dev = GSDeviceVK::GetInstance();
++	GSTextureVK* const from = static_cast<GSTextureVK*>(g_gs_device->GetCurrent());
++	dev->EndRenderPass();
++	from->CommitClear();
++	from->TransitionToLayout(GSTextureVK::Layout::TransferSrc);
++	const VkCommandBuffer cmd = dev->GetCurrentCommandBuffer();
++	VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
++		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, target,
++		{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
++	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++	const VkImageCopy whole = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {},
++		{static_cast<u32>(from->GetWidth()), static_cast<u32>(from->GetHeight()), 1}};
++	vkCmdCopyImage(cmd, from->GetImage(), from->GetVkLayout(), target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
++	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++	barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++	barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++	barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++	dev->ExecuteCommandBuffer(false);
++}
++
++// Called by our wiring after every picture; ggb_headset_shows then says whether the window can rest.
++bool ggb_headset_shows = false;
++void ggb_picture_for_headset(u32 tag)
++{
++	if (!ggb::xr::g_link || !GSDeviceVK::GetInstance())
++		return;
++	// The driver gave up on this program: nothing can be drawn any more. GGB_LOSE=<n>: behaves so at the nth picture, for tests.
++	static const u32 test = std::getenv("GGB_LOSE") ? static_cast<u32>(std::atoi(std::getenv("GGB_LOSE"))) : 0;
++	static u32 pictures = 0;
++	if (GSDeviceVK::GetInstance()->m_last_submit_failed || (test && ++pictures == test))
++	{
++		std::fprintf(stderr, "[xr] the graphics driver stopped working: the game ends here\n");
++		std::fflush(nullptr);
++		std::_Exit(75); // installer/play.sh starts it again
++	}
++	GSTexture* const now = g_gs_device->GetCurrent();
++	ggb_handed_over = false;
++	ggb_headset_shows = ggb::xr::g_link->picture(tag, now ? now->GetWidth() : 0, now ? now->GetHeight() : 0, ggb_copy_to_headset);
++	if (ggb_headset_shows && !ggb_handed_over) // the headset is not worn: the drawing must not pile up
++		GSDeviceVK::GetInstance()->ExecuteCommandBuffer(false);
++}
++
+ void GSDeviceVK::Destroy()
+ {
+ 	std::unique_lock lock(s_instance_mutex);
+@@ -2257,6 +2319,8 @@ void GSDeviceVK::Destroy()
+ 		ExecuteCommandBuffer(false);
+ 		WaitForGPUIdle();
+ 	}
++	if (ggb::xr::g_link)
++		ggb::xr::g_link->close();
+ 
+ 	m_swap_chain.reset();
+ 
+@@ -2692,6 +2756,11 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ 		m_physical_device = gpus[0].first;
+ 	}
+ 
++	// Blaze on Frame: the chip the headset is connected to
++	const VkPhysicalDevice headset_device = ggb::xr::g_link ? ggb::xr::g_link->physical_device(m_instance) : VK_NULL_HANDLE;
++	if (headset_device != VK_NULL_HANDLE)
++		m_physical_device = headset_device;
++
+ 	// Read device physical memory properties, we need it for allocating buffers
+ 	vkGetPhysicalDeviceProperties(m_physical_device, &m_device_properties);
+ 
+@@ -6484,7 +6553,10 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
+ 	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
+ 	pipe.line_width = config.line_expand;
+ 	pipe.feedback_loop_flags = FeedbackLoopFlag_None;
+-	if (m_features.texture_barrier && (config.require_one_barrier || config.require_full_barrier))
++	// With framebuffer fetch the renderer asks for no barriers, but the render pass must still name
++	// the target as an input attachment. Without that the shader read a texture that was never set
++	// up: black, or on the Steam Frame random addresses ("gpu fault" in the kernel's log).
++	if (m_features.texture_barrier && (config.require_one_barrier || config.require_full_barrier || m_features.framebuffer_fetch))
+ 	{
+ 		if (config.IsFeedbackLoopRT(config.ps))
+ 			pipe.feedback_loop_flags |= FeedbackLoopFlag_ReadAndWriteRT;
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+index c245f34..a7388f6 100644
+--- a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
++++ b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+@@ -146,6 +146,8 @@ private:
+ 	void SubmitCommandBuffer(VKSwapChain* present_swap_chain);
+ 	void MoveToNextCommandBuffer();
+ 
++	friend void ggb_copy_to_headset(VkImage target); // Blaze on Frame
++	friend void ggb_picture_for_headset(u32 tag);
+ 	enum class WaitType
+ 	{
+ 		None,
+diff --git a/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/ggb_xr_link.hpp b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/ggb_xr_link.hpp
+new file mode 100644
+index 0000000..f2d909f
+--- /dev/null
++++ b/pcsx2-gs/pcsx2/GS/Renderers/Vulkan/ggb_xr_link.hpp
+@@ -0,0 +1,24 @@
++// Blaze on Frame: between this renderer and src/xr.cpp there. All of it
++// runs on the drawing thread. The renderer's side is null without GGB_XR=1.
++// Include a Vulkan header first.
++#pragma once
++
++#include <cstdint>
++
++namespace ggb::xr {
++
++struct Link {
++    VkResult (*create_instance)(const VkInstanceCreateInfo *, VkInstance *);
++    VkPhysicalDevice (*physical_device)(VkInstance);
++    VkResult (*create_device)(VkPhysicalDevice, const VkDeviceCreateInfo *, VkDevice *);
++    void (*device_ready)(VkInstance, VkPhysicalDevice, VkDevice, std::uint32_t queue_family);
++    // A picture is finished. `tag`: the pair's number times 4 plus the eye (1, 2),
++    // or 0 for a flat picture. `copy` copies it into an image and submits that.
++    // True: the headset shows the pictures, the window need not.
++    bool (*picture)(std::uint32_t tag, std::uint32_t width, std::uint32_t height, void (*copy)(VkImage));
++    void (*close)();  // the device goes away
++};
++
++extern const Link *g_link;  // defined in the renderer
++
++}  // namespace ggb::xr
+diff --git a/pcsx2-gs/pcsx2/GS/ggb_overlay.hpp b/pcsx2-gs/pcsx2/GS/ggb_overlay.hpp
+new file mode 100644
+index 0000000..0542a69
+--- /dev/null
++++ b/pcsx2-gs/pcsx2/GS/ggb_overlay.hpp
+@@ -0,0 +1,226 @@
++// Blaze on Frame: hangs the game's flat drawings (texts, crosshair, frame lines, marks) in front of the pilot.
++//
++// The game sends them by path 2 with texture coordinates in pixels (PRIM.FST), and never a part of the scene that way. Each point is
++// taken as a direction from the pilot's seat and drawn where the turned head sees it. An upright rectangle (a sprite, two corners) does
++// not stay upright when the head tilts, so it becomes two triangles. For that the packets are read here and written again as plain
++// register writes. What spans the whole picture (fades) stays as it is.
++#pragma once
++
++#include "ps2/system.hpp"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
++namespace ggb {
++
++class Overlay {
++public:
++    struct Registers {  // as the GS has them now
++        std::uint64_t prim, offset[2];
++        bool own_mode;  // PRMODECONT.AC: PRIM holds the attributes too, not PRMODE
++    };
++    struct alignas(16) Quad { std::uint64_t lo, hi; };
++
++    void reset() { *this = Overlay{}; }
++
++    // The packet data of one message, rewritten. Packets can go on from one message to the next.
++    const std::vector<Quad> &rewrite(const std::uint8_t *data, std::uint32_t qwc, const Registers &now, const ps2::PictureView &view) {
++        out_.clear();
++        tag_at_ = kNone;
++        prim_ = sent_prim_ = now.prim & 0x7FF;
++        own_mode_ = now.own_mode;
++        offset_[0] = now.offset[0], offset_[1] = now.offset[1];
++        view_ = &view;
++        for (std::uint32_t i = 0; i < qwc;) {
++            Quad q;
++            std::memcpy(&q, data + static_cast<std::size_t>(i) * 16, 16);
++            if (!left_) {
++                ++i;
++                loops_ = q.lo & 0x7FFF;
++                format_ = (q.lo >> 58) & 3;
++                registers_ = (q.lo >> 60) ? static_cast<std::uint32_t>(q.lo >> 60) : 16;
++                names_ = q.hi;
++                index_ = 0;
++                q_ = 1.0f;
++                left_ = format_ >= 2 ? loops_ : loops_ * registers_;
++                if (((q.lo >> 46) & 1) && format_ == 0) set(0x00, (q.lo >> 47) & 0x7FF);
++                continue;
++            }
++            if (format_ >= 2) {  // a picture's data
++                const std::uint32_t n = std::min(left_, qwc - i);
++                close();
++                out_.push_back({n | (2ull << 58), 0});
++                const std::size_t at = out_.size();
++                out_.resize(at + n);
++                std::memcpy(&out_[at], data + static_cast<std::size_t>(i) * 16, static_cast<std::size_t>(n) * 16);
++                left_ -= n;
++                i += n;
++                continue;
++            }
++            ++i;
++            if (format_ == 0) {
++                packed(name(), q);
++                advance();
++            } else {  // two registers in each quadword; the last half can be empty
++                plain(name(), q.lo);
++                advance();
++                if (left_) plain(name(), q.hi), advance();
++            }
++        }
++        send_prim(prim_);
++        close();
++        return out_;
++    }
++
++private:
++    static constexpr std::size_t kNone = ~std::size_t{0};
++    struct Corner { std::uint64_t uv, xyz; };
++
++    std::uint32_t name() const { return static_cast<std::uint32_t>(names_ >> (4 * index_)) & 15; }
++    void advance() {
++        --left_;
++        if (++index_ == registers_) index_ = 0;
++    }
++
++    void put(std::uint32_t address, std::uint64_t value) {
++        if (tag_at_ == kNone || (out_[tag_at_].lo & 0x7FFF) == 0x7FFF) {
++            tag_at_ = out_.size();
++            out_.push_back({(0ull << 58) | (1ull << 60), 0xE});  // register writes, one per loop
++        }
++        ++out_[tag_at_].lo;
++        out_.push_back({value, address});
++    }
++    void close() { tag_at_ = kNone; }
++
++    void send_prim(std::uint64_t value) {
++        if (value == sent_prim_) return;
++        sent_prim_ = value;
++        put(0x00, value);
++    }
++
++    void packed(std::uint32_t reg, const Quad &q) {
++        switch (reg) {
++        case 0x0: set(0x00, q.lo & 0x7FF); break;
++        case 0x1: {
++            std::uint32_t bits;
++            std::memcpy(&bits, &q_, 4);
++            set(0x01, (q.lo & 0xFF) | ((q.lo >> 32 & 0xFF) << 8) | ((q.hi & 0xFF) << 16) | ((q.hi >> 32 & 0xFF) << 24) | (static_cast<std::uint64_t>(bits) << 32));
++            break;
++        }
++        case 0x2: {
++            const auto bits = static_cast<std::uint32_t>(q.hi);
++            std::memcpy(&q_, &bits, 4);
++            set(0x02, q.lo);
++            break;
++        }
++        case 0x3: set(0x03, (q.lo & 0x3FFF) | ((q.lo >> 32 & 0x3FFF) << 16)); break;
++        case 0x4:
++            set((q.hi >> 47) & 1 ? 0x0C : 0x04, (q.lo & 0xFFFF) | ((q.lo >> 32 & 0xFFFF) << 16) | ((q.hi >> 4 & 0xFFFFFF) << 32) | ((q.hi >> 36 & 0xFF) << 56));
++            break;
++        case 0x5: set((q.hi >> 47) & 1 ? 0x0D : 0x05, (q.lo & 0xFFFF) | ((q.lo >> 32 & 0xFFFF) << 16) | ((q.hi & 0xFFFFFFFF) << 32)); break;
++        case 0xA: set(0x0A, (q.hi >> 36 & 0xFF) << 56); break;
++        case 0xE: set(static_cast<std::uint32_t>(q.hi) & 0x7F, q.lo); break;
++        case 0xF: break;
++        default: set(reg, q.lo); break;
++        }
++    }
++    void plain(std::uint32_t reg, std::uint64_t value) {
++        if (reg != 0xE && reg != 0xF) set(reg, value);
++    }
++
++    // One register write as the game means it.
++    void set(std::uint32_t reg, std::uint64_t value) {
++        switch (reg) {
++        case 0x00:
++            prim_ = own_mode_ ? value & 0x7FF : (value & 7) | (prim_ & ~7ull);
++            have_first_ = false;
++            if (!sprite()) {
++                sent_prim_ = prim_;
++                put(0x00, prim_);  // also starts a new strip
++            }
++            return;
++        case 0x1A: own_mode_ = value & 1; break;
++        case 0x1B:
++            if (own_mode_) break;
++            prim_ = (prim_ & 7) | (value & 0x7F8);
++            sent_prim_ = (sent_prim_ & 7) | (value & 0x7F8);
++            break;
++        case 0x03: uv_ = value; break;
++        case 0x18: case 0x19: offset_[reg - 0x18] = value; break;
++        case 0x04: case 0x05: case 0x0C: case 0x0D:
++            if (!(prim_ & 0x100)) break;
++            if (sprite()) return corner(reg, value);
++            place(value);
++            break;
++        default: break;
++        }
++        put(reg, value);
++    }
++    bool sprite() const { return (prim_ & 0x107) == 0x106; }
++
++    void corner(std::uint32_t reg, std::uint64_t value) {
++        if (!have_first_) {
++            have_first_ = true;
++            first_ = {uv_, value};
++            return;
++        }
++        have_first_ = false;
++        if (reg >= 0x0C) return;
++        const std::uint64_t last_uv = uv_;
++        const auto mix = [](std::uint64_t x, std::uint64_t y) { return (x & 0xFFFF) | (y & 0xFFFF0000u); };
++        const std::uint64_t rest = value & ~0xFFFFFFFFull;
++        if (spans(first_.xyz) || spans(value)) {
++            send_prim(prim_);
++            put(0x03, first_.uv), put(reg, (first_.xyz & 0xFFFFFFFF) | rest);
++            put(0x03, last_uv), put(reg, value);
++            return;
++        }
++        std::array<Corner, 4> c{{{first_.uv, first_.xyz}, {mix(last_uv, first_.uv), mix(value, first_.xyz)}, {mix(first_.uv, last_uv), mix(first_.xyz, value)}, {last_uv, value}}};
++        for (Corner &p : c) {
++            p.xyz = (p.xyz & 0xFFFFFFFF) | rest;
++            if (!place(p.xyz)) return;  // behind the player
++        }
++        send_prim((prim_ & ~7ull) | 3);
++        for (const int i : {0, 1, 2, 2, 1, 3}) put(0x03, c[static_cast<std::size_t>(i)].uv), put(reg, c[static_cast<std::size_t>(i)].xyz);
++        put(0x03, last_uv);
++    }
++
++    // From the picture's centre, in sixteenths of a pixel.
++    int across(std::uint64_t xyz) const { return static_cast<int>(xyz & 0xFFFF) - static_cast<int>(offset_[(prim_ >> 9) & 1] & 0xFFFF) - kHalfWidth; }
++    int down(std::uint64_t xyz) const { return static_cast<int>(xyz >> 16 & 0xFFFF) - static_cast<int>(offset_[(prim_ >> 9) & 1] >> 32 & 0xFFFF) - kHalfHeight; }
++    bool spans(std::uint64_t xyz) const { return std::abs(across(xyz)) == kHalfWidth || std::abs(down(xyz)) == kHalfHeight; }
++
++    bool place(std::uint64_t &xyz) const {
++        if (spans(xyz)) return true;
++        const ps2::PictureView &v = *view_;
++        const float x = static_cast<float>(across(xyz)) / (16.0f * v.flat_x), y = static_cast<float>(-down(xyz)) / (16.0f * v.flat_y);
++        float to[3];
++        for (int i = 0; i < 3; ++i) to[i] = x * v.turn[0][i] + y * v.turn[1][i] + v.turn[2][i];
++        const bool ahead = to[2] > 0.1f;
++        const auto limit = [&](float p, int half, std::uint64_t offset) {
++            const long whole = ahead ? std::lround(std::fmax(-20000.0f, std::fmin(20000.0f, p))) : 20000;
++            return static_cast<std::uint64_t>(std::min(65535l, std::max(0l, whole + half + static_cast<long>(offset & 0xFFFF))));
++        };
++        const std::uint64_t offset = offset_[(prim_ >> 9) & 1];
++        const std::uint64_t px = limit(to[0] / to[2] * 16.0f * v.lens_x, kHalfWidth, offset), py = limit(-to[1] / to[2] * 16.0f * v.lens_y, kHalfHeight, offset >> 32);
++        xyz = (xyz & ~0xFFFFFFFFull) | px | (py << 16);
++        return ahead;
++    }
++
++    static constexpr int kHalfWidth = 320 * 16, kHalfHeight = 224 * 16;
++    std::vector<Quad> out_;
++    std::size_t tag_at_ = kNone;
++    const ps2::PictureView *view_ = nullptr;
++    std::uint64_t names_ = 0, prim_ = 0, sent_prim_ = 0, uv_ = 0, offset_[2] = {};
++    std::uint32_t loops_ = 0, format_ = 0, registers_ = 0, index_ = 0, left_ = 0;
++    float q_ = 1.0f;
++    bool have_first_ = false, own_mode_ = true;
++    Corner first_{};
++};
++
++}  // namespace ggb
+diff --git a/recomp/main.cpp b/recomp/main.cpp
+index 085594d..4545598 100644
+--- a/recomp/main.cpp
++++ b/recomp/main.cpp
+@@ -282,6 +282,19 @@ int main(int argc, char **argv) {
+         // to one code, and translate one image per group, so a re-captured
+         // image is never served by a translation that has not seen its entry
+         // points.
++        // Blaze on Frame: the code of a window image ends at its last return. The search for functions that only tables name would
++        // stop at the last code that calls reach otherwise, and the runtime would translate what is missing while the game runs.
++        const auto code_range = [](const Snr2Module &o) {
++            std::uint32_t end = 0;
++            for (std::uint32_t at = 0; at + 8 <= o.size; at += 4) {
++                std::uint32_t word;
++                std::memcpy(&word, o.bytes.data() + at, 4);
++                if (word == 0x03E00008u) end = at + 8;
++            }
++            return std::pair<std::uint32_t, std::uint32_t>{o.base, o.base + end};
++        };
++        Search whole_file;
++        whole_file.after_return = true;
+         std::size_t overlay_code = 0;
+         std::map<std::uint32_t, std::vector<std::uint32_t>> window_seeds;
+         std::map<std::uint32_t, std::set<std::uint32_t>> window_tokens;
+@@ -295,10 +308,10 @@ int main(int argc, char **argv) {
+                 for (const std::uint32_t entry : it->second) window_tokens[o.base].insert(entry);
+         }
+         for (const Snr2Module &o : overlays) {
+-            Image candidate = Image::raw(o.base, o.bytes, {0, o.size});
++            Image candidate = Image::raw(o.base, o.bytes, code_range(o));
+             std::vector<std::uint32_t> seeds = window_seeds[o.base];
+             for (const std::uint32_t entry : window_tokens[o.base]) seeds.push_back(o.base + entry);
+-            const Program signature_program = analyse(candidate, seeds, {});
++            const Program signature_program = analyse(candidate, seeds, {}, whole_file);
+             std::vector<std::pair<std::uint32_t, std::uint32_t>> signature;
+             for (std::uint32_t at = 0; at + 4 <= o.size; at += 4)
+                 if (signature_program.is_code(o.base + at)) {
+@@ -319,12 +332,12 @@ int main(int argc, char **argv) {
+         }
+         for (const Snr2Module &o : overlays) {
+             if (!representatives.count(o.name)) continue;
+-            images.push_back(Image::raw(o.base, o.bytes, {0, o.size}));
++            images.push_back(Image::raw(o.base, o.bytes, code_range(o)));
+             std::vector<std::uint32_t> seeds = window_seeds[o.base];
+             // Entry tokens name module positions, and unlike a relocatable
+             // module this image occupies a real address.
+             for (const std::uint32_t entry : window_offsets[o.name]) seeds.push_back(o.base + entry);
+-            programs.push_back(analyse(images.back(), seeds, {}));
++            programs.push_back(analyse(images.back(), seeds, {}, whole_file));
+             overlay_code += code_size(programs.back());
+             translations.push_back({&images.back(), &programs.back(), nullptr, "m_" + o.name + "_", false, o.name, o.size,
+                                     checks_for_window(o, programs.back()), true, o.base});
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+index 16971df..0861595 100644
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -106,6 +106,23 @@ struct Options {
+ extern Options g_options;
+ // Refreshes a second while a game runs faster than its TV standard (Blaze on Frame); 0 is the standard's own rate.
+ extern std::atomic<std::uint32_t> g_field_rate;
++// Pictures for a headset (Blaze on Frame). The game draws each once; the renderer shows it for the left eye, draws the same again
++// for the right eye and shows that. While `g_eye_pictures` is set, vertical blanks show nothing by themselves.
++struct PictureView {
++    std::uint32_t number;
++    bool discard;               // nobody sees this one
++    float eye_shift;            // half the distance between the eyes, in pixels at distance 1
++    float turn[3][3];           // from the pilot's seat to the head: seen = (right, up, ahead) * turn
++    float flat_x, flat_y;       // the lens flat drawings are meant for, in pixels
++    float lens_x, lens_y;       // the lens of the scene
++};
++extern std::atomic<bool> g_eye_pictures;
++void picture_begins(const PictureView &view);   // what the game draws from here on belongs to it
++void picture_ends();                            // it is complete, and its place is in the display registers
++// How much the EE gets done per refresh, in percent of the console (100 to 400). Only from the emulation thread.
++void set_ee_speed(std::int64_t percent);
++// A headset sets the pace of the game, not the clock.
++extern std::atomic<bool> g_paced_by_headset;
+ 
+ struct ThreadContext {
+     Reg128 r[32];
+diff --git a/runtime/src/dispatch.cpp b/runtime/src/dispatch.cpp
+index 7c5f1f6..b701d0d 100644
+--- a/runtime/src/dispatch.cpp
++++ b/runtime/src/dispatch.cpp
+@@ -632,6 +632,11 @@ void dispatch(Cpu &c, std::uint32_t entry, std::uint32_t depth) {
+             if (translated || !ee::live::translate_missing(pc)) break;
+         }
+         record_miss(pc);
++        if (!ee::live::active() && (pc & 3u) == 0 && pc < kRamSize && ld32(pc)) {  // Blaze on Frame: the interpreter runs it, until translated code goes on
++            static std::set<std::uint32_t> told;
++            if (told.size() < 100 && told.insert(pc).second) std::fprintf(stderr, "[ee] code at 0x%08X is not translated (ra 0x%08X): it is interpreted\n", pc, c.r[31].w[0]);
++            [[clang::musttail]] return interpret(c, 0u, depth);
++        }
+         char reason[64];
+         std::snprintf(reason, sizeof reason, "missing code at 0x%08X (ra 0x%08X)", pc, c.r[31].w[0]);
+         std::fprintf(stderr, "[ee] no translated code at 0x%08X (ra 0x%08X)\n", pc, c.r[31].w[0]);
+diff --git a/runtime/src/gs/backend.hpp b/runtime/src/gs/backend.hpp
+index 7786da9..c7e286c 100644
+--- a/runtime/src/gs/backend.hpp
++++ b/runtime/src/gs/backend.hpp
+@@ -8,6 +8,9 @@
+ namespace ps2::gs {
+ 
+ struct State;
++}
++namespace ps2 { struct PictureView; }
++namespace ps2::gs {
+ 
+ // Another renderer in place of the painter and the software renderer (PS2_GS=pcsx2). It takes the GIF data of the
+ // three paths as they reach the drawing thread, in our order, and draws them itself: our own walk over the packets and g_state stand
+@@ -19,6 +22,7 @@ struct State;
+ struct PrivRegs {
+     std::uint64_t pmode, smode1, smode2, srfsh, synch1, synch2, syncv, dispfb1, display1, dispfb2, display2, extbuf, extdata, extwrite, bgcolor;
+     std::uint64_t field;
++    std::uint64_t eye_pictures = 0;  // Blaze on Frame: this vertical blank shows nothing
+ };
+ 
+ // A GIF path in the middle of a packet, for a loaded state: its tag with NLOOP counting the loops that are left, and the next register.
+@@ -63,6 +67,8 @@ struct Backend {
+     void (*gif_reset)();
+     void (*reset)(bool power_on);  // power on: local memory too; else a reset through CSR
+     void (*vsync)(const PrivRegs &regs);
++    void (*picture_begins)(const PictureView &view);  // Blaze on Frame (ps2/system.hpp)
++    void (*picture_ends)(const PrivRegs &regs);
+     void (*read_image)(std::uint8_t *data, std::uint32_t qwords);  // the download the last TRXDIR started, the next qwords of it
+     // The depth round trip (gs.cpp), in one of four slots. trip_save: keep the depth the download just started would give on
+     // the card and end that download. trip_restore: the data that come next on `path` are those bytes; put the copy back in place of the upload
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+index 8c8f5b2..2cfe9be 100644
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -699,6 +699,7 @@ const Backend *open_backend() {
+ static PrivRegs priv_regs(bool field) {
+     field = field != g_field_read_early;
+     PrivRegs r{g_pmode, g_smode1, g_smode2, g_srfsh, g_synch1, g_synch2, g_syncv, g_dispfb[0], g_display[0], g_dispfb[1], g_display[1], g_extbuf, g_extdata, g_extwrite, g_bgcolor, field};
++    r.eye_pictures = g_eye_pictures.load(std::memory_order_relaxed);
+     const std::uint32_t mode = hw::crt_mode();
+     const bool pal = mode == 3u || (mode < 2u && g_options.pal);
+     if (!r.smode1) {
+@@ -734,6 +735,7 @@ static bool g_backend_vsynced = false;  // the picture of the coming vertical bl
+ // The renderer makes (and, with a window, shows) a picture once per vertical blank: at the present or the read of the picture right before
+ // it, so the picture belongs to that frame as the painter's does, else at the blank itself.
+ static void backend_vsync(const Backend &b, const PrivRegs &r) {
++    if (r.eye_pictures) return;  // they are shown when they are complete (picture_ends)
+     if (g_backend_vsynced) return;
+     g_backend_vsynced = true;
+     if (trace_display()) [[unlikely]] {
+@@ -759,6 +761,20 @@ static void backend_vsync(const Backend &b, const PrivRegs &r) {
+     }
+ }
+ 
++// Blaze on Frame (ps2/system.hpp): both go through the drawing's own queue, so they lie exactly between two pictures.
++static void picture_message(const Backend &b, std::uint32_t what, const std::uint8_t *data) {
++    if (what == 2) {
++        PictureView view;
++        std::memcpy(&view, data, sizeof view);
++        b.picture_begins(view);
++    } else {
++        PrivRegs regs;
++        std::memcpy(&regs, data, sizeof regs);
++        b.picture_ends(regs);
++        frame_stats(&b);
++    }
++}
++
+ void init() {
+     static bool built = false;
+     if (built) return;
+@@ -2181,6 +2197,16 @@ void vblank(bool start) {
+ 
+ bool interlaced_odd_field() { return g_odd_field; }
+ 
++void picture_message(std::uint32_t what, const void *data, std::uint32_t bytes) {
++    if (!backend_on()) return;
++    if (queue::active()) queue::post(queue::kRegisters, what, 0, data, bytes);
++    else if (const Backend *b = backend()) picture_message(*b, what, static_cast<const std::uint8_t *>(data));
++}
++void picture_ends() {
++    const PrivRegs regs = priv_regs(g_odd_field);
++    picture_message(3, &regs, sizeof regs);
++}
++
+ // The window pictures go to, kept so that another renderer can take it over while the game runs.
+ static struct {
+     bool known = false;
+@@ -2449,6 +2475,10 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
+             break;
+         case queue::kRegisters:  // another renderer's vertical blank, right before kPresent (arg0 1) or kVblank (0)
+             if (const Backend *b = backend()) {
++                if (h.arg0 >= 2) {
++                    picture_message(*b, h.arg0, payload);
++                    break;
++                }
+                 PrivRegs regs;
+                 std::memcpy(&regs, payload, sizeof regs);
+                 backend_vsync(*b, regs);
+@@ -2930,3 +2960,8 @@ void state(ps2::state::Stream &s) {
+ }
+ 
+ }
++
++namespace ps2 {
++void picture_begins(const PictureView &view) { gs::picture_message(2, &view, sizeof view); }
++void picture_ends() { gs::picture_ends(); }
++}
+diff --git a/runtime/src/gs/pcsx2/wire.cpp b/runtime/src/gs/pcsx2/wire.cpp
+index b991740..fae9d12 100644
+--- a/runtime/src/gs/pcsx2/wire.cpp
++++ b/runtime/src/gs/pcsx2/wire.cpp
+@@ -5,7 +5,9 @@
+ #include "gs/pcsx2/game_list.hpp"
+ #include "gs/pcsx2/pcsx2_gs.hpp"
+ 
++#include "ps2/system.hpp"
+ #include "Config.h"
++#include "GS/ggb_overlay.hpp"
+ #include "GS/GS.h"
+ #include "GS/GSState.h"
+ #include "GS/GSUtil.h"
+@@ -355,6 +357,15 @@ struct PS2GSStateAccess
+ 		g.m_q = q;
+ 	}
+ 
++	// the drawing environment was replaced as a whole, between two pictures
++	static void environment_changed(GSState& g)
++	{
++		g.UpdateContext();
++		g.m_prev_env = g.m_env;
++		g.UpdateVertexKick();
++		g.m_dirty_gs_regs = 0;
++	}
++
+ 	static int bits_of(bool up, GIFRegBITBLTBUF b) { return GSLocalMemory::m_psm[up ? b.DPSM : b.SPSM].trbpp; }
+ 
+ 	static void transfer_out(const GSState& g, Extras& e)
+@@ -402,6 +413,11 @@ struct PS2GSStateAccess
+ 	}
+ };
+ 
++extern bool ggb_headset_shows; // GSDeviceVK.cpp
++void ggb_picture_for_headset(u32 tag);
++extern float ggb_eye_shift; // GSState.cpp
++extern bool ggb_discard; // GSRendererHW.cpp
++
+ namespace ps2::gs::pcsx2 {
+ 
+ namespace {
+@@ -434,6 +450,13 @@ bool open(const BackendOptions& options)
+ 	// the fixes for this game: PCSX2's list (PS2_GS_LIST=0 leaves it out), then what the player sets
+ 	const char* list = std::getenv("PS2_GS_LIST");
+ 	g_fixes = {VMManager::GetDiscSerial(), !list || std::strcmp(list, "0") != 0, options.blending, options.fixes};
++	// Blaze on Frame: PS2_GS_TEXTURES=<folder> holds texture packs as PCSX2's "textures" folder does (<serial>/replacements)
++	if (const char* textures = std::getenv("PS2_GS_TEXTURES"); textures && *textures)
++	{
++		EmuFolders::Textures = textures;
++		EmuConfig.GS.LoadTextureReplacements = true;
++		EmuConfig.GS.LoadTextureReplacementsAsync = true;
++	}
+ 	g_plain = EmuConfig.GS;
+ 	set_fixes(EmuConfig.GS);
+ 	if (!options.cache_folder.empty())
+@@ -454,8 +477,45 @@ struct alignas(16) Quad
+ // that a message does not end): our messages hold exactly what was kicked, and a packet that wraps round VU1's memory comes in two.
+ constexpr int kReader[4] = {3, 3, 1, 2};
+ 
++// Blaze on Frame: the picture for a headset that the game is drawing now (ps2/system.hpp, PictureView). All it sends is also kept,
++// to be drawn again for the right eye: that costs the game nothing, and both eyes see exactly the same moment.
++struct EyePicture
++{
++	struct Part
++	{
++		int path;          // negative: the end of a packet
++		std::size_t at;    // in `data`
++		std::uint32_t qwc;
++	};
++	bool open = false, again = false;
++	PictureView view{};
++	std::vector<Part> parts;
++	std::vector<Quad> data;
++	GSDrawingEnvironment start;
++	ggb::Overlay overlay, overlay_start;
++
++	bool keeps() const { return open && !again && !view.discard && view.eye_shift != 0.0f; }
++};
++EyePicture g_eyes;
++
+ void transfer(int path, const std::uint8_t* data, std::uint32_t qwc)
+ {
++	if (g_eyes.keeps())
++	{
++		const std::size_t at = g_eyes.data.size();
++		g_eyes.data.resize(at + qwc);
++		std::memcpy(g_eyes.data.data() + at, data, static_cast<std::size_t>(qwc) * 16);
++		g_eyes.parts.push_back({path, at, qwc});
++	}
++	if (g_eyes.open && path == 2)
++	{
++		const GSDrawingEnvironment& env = g_gs_renderer->m_env;
++		const std::vector<ggb::Overlay::Quad>& placed =
++			g_eyes.overlay.rewrite(data, qwc, {env.PRIM.U64, {env.CTXT[0].XYOFFSET.U64, env.CTXT[1].XYOFFSET.U64}, env.PRMODECONT.AC != 0}, g_eyes.view);
++		if (!placed.empty())
++			g_gs_renderer->Transfer<1>(reinterpret_cast<const u8*>(placed.data()), static_cast<u32>(placed.size()));
++		return;
++	}
+ 	// PCSX2 reads quadwords with aligned loads; VIF1's DIRECT data can start in the middle of one
+ 	if (reinterpret_cast<std::uintptr_t>(data) & 15)
+ 	{
+@@ -473,7 +533,12 @@ void transfer(int path, const std::uint8_t* data, std::uint32_t qwc)
+ 	}
+ }
+ 
+-void end_packet(int path) { g_gs_renderer->m_path[kReader[path & 3]].nloop = 0; }
++void end_packet(int path)
++{
++	if (g_eyes.keeps())
++		g_eyes.parts.push_back({-1 - path, 0, 0});
++	g_gs_renderer->m_path[kReader[path & 3]].nloop = 0;
++}
+ 
+ // The GIF forgets its packets; the GS and an image transfer it has under way are not touched (GSgifSoftReset would end the transfer too).
+ void gif_reset()
+@@ -489,7 +554,7 @@ void reset(bool power_on)
+ 		std::memset(g_gs_renderer->m_mem.m_vm8, 0, GSLocalMemory::m_vmsize);
+ }
+ 
+-void vsync(const PrivRegs& regs)
++void show(const PrivRegs& regs, u32 tag)
+ {
+ 	// 15 registers, 16 bytes apart from 0x12000000, in the struct's order
+ 	const std::uint64_t* from = &regs.pmode;
+@@ -499,6 +564,126 @@ void vsync(const PrivRegs& regs)
+ 	const std::uint64_t csr = regs.field ? 0 : 0x2000;
+ 	std::memcpy(g_registers + 0x1000, &csr, 8);
+ 	GSvsync(static_cast<u32>(regs.field), true);
++	ggb_picture_for_headset(tag);
++	if (ggb_headset_shows) // without a present nothing else does this
++	{
++		g_gs_device->AgePool();
++		g_perfmon.EndFrame(false);
++	}
++}
++
++void close_eyes()
++{
++	g_eyes.open = g_eyes.again = false;
++	ggb_eye_shift = 0.0f;
++	ggb_discard = false;
++}
++
++void vsync(const PrivRegs& regs)
++{
++	if (g_eyes.open) // the mission ended in the middle of a picture
++	{
++		g_gs_renderer->Flush(GSState::VSYNC);
++		close_eyes();
++	}
++	show(regs, 0);
++}
++
++void picture_begins(const PictureView& view)
++{
++	constexpr float kDepthAtOne = 16777216.0f; // the game's depth value is 2^24 / distance
++	g_gs_renderer->Flush(GSState::VSYNC);
++	g_eyes.open = true;
++	g_eyes.view = view;
++	g_eyes.parts.clear();
++	g_eyes.data.clear();
++	g_eyes.start = g_gs_renderer->m_env;
++	g_eyes.overlay_start = g_eyes.overlay;
++	ggb_eye_shift = view.eye_shift * 16.0f / kDepthAtOne; // seen from the left eye all lies further right
++	ggb_discard = view.discard;
++}
++
++bool picture(std::vector<std::uint32_t>& rgba, std::uint32_t& width, std::uint32_t& height);
++
++// GGB_EYES=<folder>,<number>[,<every>]: writes the two eyes' pictures from that one on (every nth), for tests.
++void keep_for_tests(u32 number, char eye)
++{
++	static std::string folder;
++	static u32 from = 0, every = 0;
++	static const bool on = [] {
++		const char* const spec = std::getenv("GGB_EYES");
++		if (!spec)
++			return false;
++		const std::string all = spec;
++		const std::size_t comma = all.find(',');
++		folder = all.substr(0, comma);
++		if (comma != std::string::npos)
++			std::sscanf(all.c_str() + comma, ",%u,%u", &from, &every);
++		return true;
++	}();
++	if (!on || number < from || (every ? (number - from) % every : number - from))
++		return;
++	std::vector<std::uint32_t> rgba;
++	std::uint32_t width = 0, height = 0;
++	if (!picture(rgba, width, height))
++		return;
++	if (std::FILE* const f = std::fopen((folder + "/" + std::to_string(number) + eye + ".ppm").c_str(), "wb"))
++	{
++		std::fprintf(f, "P6\n%u %u\n255\n", width, height);
++		for (const std::uint32_t p : rgba)
++			std::fwrite(&p, 1, 3, f);
++		std::fclose(f);
++	}
++}
++
++void picture_ends(const PrivRegs& given)
++{
++	if (!g_eyes.open)
++		return;
++	g_gs_renderer->Flush(GSState::VSYNC);
++	if (g_eyes.view.discard)
++	{
++		close_eyes();
++		return;
++	}
++	PrivRegs regs = given;
++	// what was drawn last is what was drawn now, whichever of its three buffers the game shows at this moment
++	const u64 drawn = g_gs_renderer->m_env.CTXT[g_gs_renderer->m_env.PRIM.CTXT].FRAME.FBP;
++	static bool told = false;
++	if (!told && drawn != (regs.dispfb1 & 0x1FF) && drawn != (regs.dispfb2 & 0x1FF))
++	{
++		told = true;
++		std::fprintf(stderr, "[gs] the game shows buffers %X and %X, the newest picture is in %X\n", static_cast<unsigned>(regs.dispfb1 & 0x1FF),
++			static_cast<unsigned>(regs.dispfb2 & 0x1FF), static_cast<unsigned>(drawn));
++	}
++	regs.dispfb1 = (regs.dispfb1 & ~u64{0x1FF}) | drawn;
++	regs.dispfb2 = (regs.dispfb2 & ~u64{0x1FF}) | drawn;
++	const u32 number = g_eyes.view.number;
++	show(regs, number * 4 + 1);
++	keep_for_tests(number, 'l');
++	if (g_eyes.view.eye_shift != 0.0f)
++	{
++		// the same drawing again, from the same state
++		const GSDrawingEnvironment end = g_gs_renderer->m_env;
++		g_gs_renderer->m_env = g_eyes.start;
++		PS2GSStateAccess::environment_changed(*g_gs_renderer);
++		std::swap(g_eyes.overlay, g_eyes.overlay_start);
++		g_eyes.again = true;
++		ggb_eye_shift = -ggb_eye_shift;
++		for (const EyePicture::Part& part : g_eyes.parts)
++		{
++			if (part.path < 0)
++				end_packet(-1 - part.path);
++			else
++				transfer(part.path, reinterpret_cast<const std::uint8_t*>(g_eyes.data.data() + part.at), part.qwc);
++		}
++		g_gs_renderer->Flush(GSState::VSYNC);
++		g_gs_renderer->m_env = end;
++		PS2GSStateAccess::environment_changed(*g_gs_renderer);
++	}
++	show(regs, number * 4 + 2);
++	keep_for_tests(number, 'r');
++	close_eyes();
+ }
+ 
+ void read_image(std::uint8_t* data, std::uint32_t qwords)
+@@ -800,7 +985,7 @@ void close()
+ 
+ const Backend& backend()
+ {
+-	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
++	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, picture_begins, picture_ends, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
+ 		present_again, set_panel, kMaxScale, set_scale, set_widescreen, wait_idle, load, save, load_paths, stats, busy_ms, close};
+ 	return b;
+ }
+diff --git a/runtime/src/interp.cpp b/runtime/src/interp.cpp
+index f0fc126..348ecdd 100644
+--- a/runtime/src/interp.cpp
++++ b/runtime/src/interp.cpp
+@@ -1,4 +1,5 @@
+ #include "interp.hpp"
++#include "ps2/ee_live.hpp"
+ 
+ #include "ps2/generated.hpp"
+ #include "ps2/os.hpp"
+@@ -688,7 +689,7 @@ void interpret_from(Cpu &c, std::uint32_t start, std::uint32_t depth) {
+         ++g_reported;
+         std::fprintf(stderr, "[interp] interpreting at 0x%08X (ra 0x%08X, frame %llu)\n", pc, c.r[31].w[0], static_cast<unsigned long long>(frame_count()));
+     }
+-    const bool forced_any = interp_forced_any();
++    const bool forced_any = interp_forced_any() || !ee::live::active();  // Blaze on Frame: back to the hooks at the first chance
+     const Labels *labels = labels_for(pc);
+     std::uint32_t seen_epoch = modules_epoch();
+     bool resumed = pending != 0;
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index f739bad..af63f1a 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -66,6 +66,8 @@ namespace ps2 {
+ Cpu g_cpu;
+ Options g_options;
+ std::atomic<std::uint32_t> g_field_rate{0};
++std::atomic<bool> g_eye_pictures{false};
++std::atomic<bool> g_paced_by_headset{false};
+ 
+ bool frame_capture_requested(std::uint64_t frame) {
+     if (g_options.frame_every && frame % g_options.frame_every == 0) return true;
+@@ -552,6 +554,13 @@ void set_budget(Cpu &c, std::int64_t cycles) {
+     c.budget = static_cast<std::int32_t>(g_given);
+ }
+ 
++void set_ee_speed(std::int64_t percent) {
++    if (percent == g_ee_speed) return;
++    g_base = now();
++    g_given = g_cpu.budget;
++    g_ee_speed = percent;
++}
++
+ void schedule(int event, std::uint64_t at, std::function<void()> action) {
+     g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [&](const Event &e) { return e.id == event; }), g_events.end());
+     g_events.push_back({event, at, std::move(action)});

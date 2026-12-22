@@ -1,0 +1,43 @@
+Blaze on Frame
+Copyright (C) 2026 the Blaze on Frame contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License in LICENSE for details.
+
+Built on the work of others
+---------------------------
+ps2-native-recomp    https://github.com/exoteric33/ps2-native-recomp
+                     Copyright (c) 2026 exoteric33 and contributors
+                     Copyright (c) 2026 Samir Nuri (ps2-web-recomp, where it started)
+                     GPL-3.0-or-later; versions before that under the MIT license
+PCSX2                https://github.com/PCSX2/pcsx2
+                     Copyright (C) 2002-2026 PCSX2 Dev Team (the graphics part)
+                     GPL-3.0-or-later, two files for ARM processors GPL-3.0 only
+
+We changed both. What was changed, and when, is in patches/ and, once those are
+applied, in CHANGES-BLAZE-ON-FRAME.txt of the recompiler's folder. Please
+do not report problems of this project to them.
+
+The AppImage has more parts, each under its own license, all of them allowed
+together with the GPL: Clang, LLVM and lld, the GNU C library, GCC's libraries,
+SDL, OpenXR's loader, wgpu-native, shaderc, the AppImage runtime, the Saira font
+and libraries of Debian and Ubuntu. Their texts are in the AppImage's folder
+"licenses", and after the setup beside the game.
+
+The HD textures, which players can add, are by callofcthuloo
+(https://gbatemp.net/members/callofcthuloo.718224/). They are not in this project
+and not covered by its license.
+
+What is not covered
+-------------------
+Gungriffon Blaze itself belongs to its owners. No part of it is in this project,
+and no license here gives any right to it. The program that is made on your
+headset contains code from your own disc: it is for you alone, never share it.
+
+Not affiliated with or endorsed by Game Arts, Capcom, Working Designs, Sony,
+Valve, the PCSX2 team or the authors of ps2-native-recomp.

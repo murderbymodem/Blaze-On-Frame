@@ -1,0 +1,52 @@
+# NOTHING taken from the game goes into this repository: no disc images,
+# no executables, no extracted files, no recompiled game code.
+
+# Disc images and archives
+*.iso
+*.bin
+*.cue
+*.img
+*.mdf
+*.mds
+*.nrg
+*.chd
+*.cso
+*.zso
+*.zip
+*.7z
+*.rar
+
+# Game executables and modules
+*.elf
+*.irx
+[Ss][LlCc][UuEePp][SsMm]_[0-9][0-9][0-9].[0-9][0-9]*
+[Ss][Yy][Ss][Tt][Ee][Mm].[Cc][Nn][Ff]
+
+# Extracted files, translated game code, memory dumps, saves
+/disc/
+/game/
+/games/
+/generated/
+/captures/
+*.ps2
+*.mcd
+*.mc2
+*.sav
+*.state
+*.dump
+
+# Downloaded dependencies and build output
+/third_party/
+/build/
+/dist/
+*.AppImage
+*.AppDir/
+__pycache__/
+*.o
+*.so
+*.a
+*.log
+
+.DS_Store
+.vscode/
+.idea/
