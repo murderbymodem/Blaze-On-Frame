@@ -420,8 +420,10 @@ public:
 private:
     // In the Steam Frame's view (59 degrees down) the middle instrument begins 41 degrees below
     // straight ahead. It moves with the size of the view, and so do the levers on it.
-    static constexpr float kView = 1.66f, kSide = 0.64f, kDown = 0.62f, kWide = 0.45f;  // tangents
-    static constexpr float kAway = 1.3f, kLean = 13 / 57.29578f;  // metres: before the gun, which they can cover; how far the tops lean inwards
+    // The ladders beside them are much further away: when the head moves aside, one slides over
+    // the other. This far in, that takes about 30 cm.
+    static constexpr float kView = 1.66f, kSide = 0.46f, kDown = 0.62f, kWide = 0.45f;  // tangents
+    static constexpr float kAway = 1.3f, kLean = 20 / 57.29578f;  // metres: before the gun, which they can cover; how far the tops lean inwards
     static constexpr VkDeviceSize kBytes = VkDeviceSize{ControllerPanel::kWidth} * ControllerPanel::kHeight * 4;
 
     // The artist fills a free slot; the drawing thread sends it, and frees it when the copy is done.

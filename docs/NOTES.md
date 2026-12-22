@@ -406,7 +406,9 @@ Not part of the original (`controllers` in `settings.txt`, `GGB_CONTROLLERS=1`).
 - They are shown only in pictures in which the game draws its cockpit: the mission loop
   calls `0x0022FA38` when the view (`0x00489590`) has 1 at `+184` and 0 at `+192`. At game
   over `+192` becomes 2, and both disappear in the same picture.
-- They stand on the ends of the middle instrument. Their place is right for the Steam
+- They stand on the middle instrument, between the gun and the left ladder. The ladders are
+  far away and the levers are not, so they slide over each other when the head moves aside;
+  at the first place (further out) 10 cm were enough for that, now it takes about 30. Their place is right for the Steam
   Frame's view, and moves with the size of other views.
 
 ### Controllers
