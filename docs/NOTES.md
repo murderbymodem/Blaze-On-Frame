@@ -403,6 +403,11 @@ magnifies the world six times. The headset's lens cannot change, so:
   at the second one, so all objects take that path while zoomed.
 - The haze is `8000 / distance` (lens table `+192`), so it is divided by the zoom.
 - The gun slides out of view, as in the original. Marks more than 70 degrees off the aim are left out.
+- The own gun's smoke and flash go aside with it and keep their size (`place_cloud()`), changing
+  over to the full zoom between 10 and 30 metres. Magnified, they covered the wide view 10 to 13 times
+  over in each picture, which cost the headset up to a third of its pictures; now it is 6 to 7, as
+  without zoom. Effects are drawn by `0x0022C140` (45 slots of 64 bytes at `0x004879F0`, kind at
+  `+0x2D`), and six routines after `0x0022A3A0` give each cloud its matrix.
 - `0x002127B8` lays the last picture over the new one, as a blur while zooming. In a headset
   that is the other eye's picture, which shook the view; it is skipped there.
 

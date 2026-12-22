@@ -172,6 +172,20 @@ public:
         put(object + 92u, kSpareMatrix);
     }
 
+    // A cloud of smoke or fire got its place in the view, at `at`. Those at the own gun
+    // go aside with it while zoomed. Six times as large, they would fill the wide view
+    // many times over, which takes the headset too long.
+    void place_cloud(std::uint32_t at) {
+        if (!drawing_ || g_zoom == 1.0f) return;
+        constexpr float kOwn = 10.0f * kUnitsPerMetre, kFar = 30.0f * kUnitsPerMetre;
+        Matrix m = get<Matrix>(at) * inverse(closer(kIdentity, g_zoom) * (g_head.active ? g_head.matrix : kIdentity));
+        const float away = std::sqrt(m.m[12] * m.m[12] + m.m[13] * m.m[13] + m.m[14] * m.m[14]);
+        if (away >= kFar) return;
+        const float larger = 1.0f + (g_zoom - 1.0f) * std::fmax(0.0f, (away - kOwn) / (kFar - kOwn));
+        m.m[12] *= g_zoom / larger, m.m[13] *= g_zoom / larger;  // the same direction at any size
+        put(at, seen(closer(m, larger)));
+    }
+
     // The world is drawn; the cockpit's instruments follow.
     void cockpit_start() {
         if (!drawing_) return;

@@ -40,6 +40,13 @@ HOOKS = (
     (MAIN, '00211B14', 'after_lens(ps2::g_ram, c.r[16].w[0])'),
     # an object that is cut off at the edges got its matrices; a2 is the object
     (MAIN, '0020FDEC', 'g_high_rate.light_object(c.r[6].w[0])'),
+    # a cloud of smoke or fire got its place in the view (a0); each kind has its own code
+    (MAIN, '0022A66C', 'g_high_rate.place_cloud(c.r[4].w[0])'),
+    (MAIN, '0022AB98', 'g_high_rate.place_cloud(c.r[4].w[0])'),
+    (MAIN, '0022B2C8', 'g_high_rate.place_cloud(c.r[4].w[0])'),
+    (MAIN, '0022B670', 'g_high_rate.place_cloud(c.r[4].w[0])'),
+    (MAIN, '0022BAA0', 'g_high_rate.place_cloud(c.r[4].w[0])'),
+    (MAIN, '0022BDA0', 'g_high_rate.place_cloud(c.r[4].w[0])'),
     # an object is about to be drawn; s2 is the draw list, s1 the offset of its entry
     (MAIN, '0020FD58', 'g_high_rate.draw_object(c.r[18].w[0], c.r[17].w[0])'),
 )
