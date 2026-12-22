@@ -190,7 +190,7 @@ Two traps when measuring:
 - A threaded run with `--frames-dir` reads every picture back and is much slower.
 - `PS2_VU0_VERIFY=1` slows everything down; never measure with it.
 
-### Graphics faults on the headset (cause found, repair not yet run there)
+### Graphics faults on the headset (repaired)
 
 The headset's kernel logged `gpu fault` (reads from invalid addresses) in the speed
 tests, from our own process. The tests went on, but in VR the same may end the game.
@@ -429,7 +429,9 @@ project. Three changes to PCSX2's code, in `patches/3-headset.patch`:
 - [ ] Do all missions run, and does scenery stay complete in them?
 - [ ] Does the crosshair stay right with the other weapons and while zoomed in?
 - [ ] Are night vision, zoom and explosions drawn correctly?
-- [ ] Are the graphics faults gone on the headset with the repair?
+- [x] Are the graphics faults gone on the headset with the repair? Yes: 0 in a session of
+  almost 7 minutes with over 5 minutes of a mission (2026-12-22, version `46fda25`).
+  Before it, all 37 runs of the checks with the game had some.
 
 ## Playing at the headset's real speed
 

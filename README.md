@@ -144,10 +144,6 @@ texture pack…*.
 
 ## Known problems
 
-- **Graphics errors in the system's log.** One kind of drawing step, which blends
-  with the picture below it, read from wrong addresses because of a mistake in the
-  PCSX2 code used here. It is
-  repaired and tested on a computer; the test on the headset is still to come.
 - **Only the training mission has been played** for longer on the headset.
 - **Smoke, fire and shots** move 60 times per second, not 72.
 - The left cockpit gauge is orange, but yellow with a second, independent renderer. Which

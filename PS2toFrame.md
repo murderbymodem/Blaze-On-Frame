@@ -264,7 +264,8 @@ So the picture had been wrong too, briefly.
 
 **The repair** is one condition in `GSDeviceVK.cpp` (patch 3). 156 pictures match those of
 PCSX2's other way of drawing that step, and on a simulated Adreno 750 the driver now sets
-up what it did not before. *The confirmation on the headset is still open.*
+up what it did not before. On the headset a session of almost 7
+minutes, most of it in a mission, then had no fault at all.
 
 Useful for others with this chip: Mesa can pretend to be an Adreno 750 on any computer
 (`src/freedreno/drm-shim`, `FD_CHIP_ID=0x43051401`), and `FD_RD_DUMP` with `cffdump` shows
