@@ -8,6 +8,7 @@
 // the last bit of motion. Everything else (menus, films) hangs on a flat screen
 // in front of the player.
 #include "xr.hpp"
+#include "controller_panel.hpp"
 #include "xr_input.hpp"
 
 #define VK_NO_PROTOTYPES
@@ -28,6 +29,7 @@
 #include <dlfcn.h>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "GS/Renderers/Vulkan/ggb_xr_link.hpp"
@@ -208,6 +210,8 @@ VkResult create_device(VkPhysicalDevice physical, const VkDeviceCreateInfo *info
     return result;
 }
 
+void start_panel(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t queue_family);
+
 void device_ready(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t queue_family) {
     if (!g_instance) return;
     XrGraphicsBindingVulkan2KHR graphics{XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
@@ -229,6 +233,7 @@ void device_ready(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     failed(xrCreateReferenceSpace(g_session, &space, &g_head_space), "head space");
     input_start(g_session);
+    start_panel(instance, physical, device, queue_family);
 }
 
 // Where the head is at `time`, and what the eyes see from there. False: not known; `pair` stays as it was.
@@ -343,6 +348,248 @@ XrFrameState g_frame{XR_TYPE_FRAME_STATE};
 std::chrono::steady_clock::time_point g_frame_told;
 std::uint32_t g_last_tag = 0;
 
+// The pictures of the two controllers, standing on the cockpit's middle instrument like levers
+// (GGB_CONTROLLERS=1). A thread of its own draws it; here it only goes to the headset
+// as two layers above the mission. Whatever goes wrong with it, the game goes on without.
+class Panel {
+public:
+    void start(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t family) {
+        const char *on = std::getenv("GGB_CONTROLLERS");
+        if (!on || !std::atoi(on)) return;
+        const auto get_device = reinterpret_cast<PFN_vkGetDeviceProcAddr>(g_get_proc(instance, "vkGetDeviceProcAddr"));
+        const auto memory_kinds = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(g_get_proc(instance, "vkGetPhysicalDeviceMemoryProperties"));
+        if (!get_device || !memory_kinds) return;
+        device_ = device;
+        bool all = true;
+        const auto find = [&](auto &f, const char *name) {
+            f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(get_device(device, name));
+            all = all && f;
+        };
+        find(vk_.GetDeviceQueue, "vkGetDeviceQueue"), find(vk_.CreateCommandPool, "vkCreateCommandPool"), find(vk_.DestroyCommandPool, "vkDestroyCommandPool");
+        find(vk_.AllocateCommandBuffers, "vkAllocateCommandBuffers"), find(vk_.BeginCommandBuffer, "vkBeginCommandBuffer"), find(vk_.EndCommandBuffer, "vkEndCommandBuffer");
+        find(vk_.CmdPipelineBarrier, "vkCmdPipelineBarrier"), find(vk_.CmdCopyBufferToImage, "vkCmdCopyBufferToImage"), find(vk_.QueueSubmit, "vkQueueSubmit");
+        find(vk_.CreateFence, "vkCreateFence"), find(vk_.DestroyFence, "vkDestroyFence"), find(vk_.WaitForFences, "vkWaitForFences"), find(vk_.ResetFences, "vkResetFences");
+        find(vk_.CreateBuffer, "vkCreateBuffer"), find(vk_.DestroyBuffer, "vkDestroyBuffer"), find(vk_.GetBufferMemoryRequirements, "vkGetBufferMemoryRequirements");
+        find(vk_.AllocateMemory, "vkAllocateMemory"), find(vk_.FreeMemory, "vkFreeMemory"), find(vk_.BindBufferMemory, "vkBindBufferMemory"), find(vk_.MapMemory, "vkMapMemory");
+        if (!all || !make(memory_kinds, physical, family)) {
+            std::fprintf(stderr, "[xr] the picture of the controllers could not be set up; the game goes on without it\n");
+            stop();
+            return;
+        }
+        wanted_ = true;
+        artist_ = std::thread([this] { draw(); });
+        std::fprintf(stderr, "[xr] the controllers are shown in the cockpit\n");
+    }
+
+    // For the mission's next frame, on the drawing thread. Null: nothing to show.
+    const XrCompositionLayerQuad *layers(const Seat &chair, const View &view) {
+        scale_ = std::clamp(view.tan_y / kView, 0.4f, 1.0f);
+        if (!wanted_) return nullptr;
+        in_mission_ = true;
+        if (!send()) {
+            if (++troubles_ > 20) {
+                std::fprintf(stderr, "[xr] the picture of the controllers is switched off: it did not reach the headset\n");
+                wanted_ = false;
+            }
+            return in_headset_ && wanted_ ? place(chair) : nullptr;
+        }
+        troubles_ = 0;
+        return in_headset_ ? place(chair) : nullptr;
+    }
+    void rest() { in_mission_ = false; }
+
+    // Before the session and the device go.
+    void stop() {
+        wanted_ = false;
+        if (artist_.joinable()) artist_.join();
+        for (Slot &s : slots_)
+            if (s.state == kSent) vk_.WaitForFences(device_, 1, &s.done, VK_TRUE, 1'000'000'000);
+        target_.close();
+        for (Slot &s : slots_) {
+            if (s.done) vk_.DestroyFence(device_, s.done, nullptr);
+            if (s.buffer) vk_.DestroyBuffer(device_, s.buffer, nullptr);
+            if (s.memory) vk_.FreeMemory(device_, s.memory, nullptr);
+            s.buffer = VK_NULL_HANDLE, s.memory = VK_NULL_HANDLE, s.commands = VK_NULL_HANDLE, s.done = VK_NULL_HANDLE, s.mapped = nullptr, s.state = kFree;
+        }
+        if (pool_) vk_.DestroyCommandPool(device_, pool_, nullptr);
+        pool_ = VK_NULL_HANDLE;
+        in_headset_ = false;
+    }
+
+private:
+    // In the Steam Frame's view (59 degrees down) the middle instrument begins 41 degrees below
+    // straight ahead. It moves with the size of the view, and so do the levers on it.
+    static constexpr float kView = 1.66f, kSide = 0.64f, kDown = 0.62f, kWide = 0.45f;  // tangents
+    static constexpr float kAway = 1.3f, kLean = 13 / 57.29578f;  // metres: before the gun, which they can cover; how far the tops lean inwards
+    static constexpr VkDeviceSize kBytes = VkDeviceSize{ControllerPanel::kWidth} * ControllerPanel::kHeight * 4;
+
+    // The artist fills a free slot; the drawing thread sends it, and frees it when the copy is done.
+    enum { kFree, kFull, kSent };
+    struct Slot {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        void *mapped = nullptr;
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        VkFence done = VK_NULL_HANDLE;
+        std::atomic<int> state{kFree};
+    };
+
+
+    bool make(PFN_vkGetPhysicalDeviceMemoryProperties memory_kinds, VkPhysicalDevice physical, std::uint32_t family) {
+        vk_.GetDeviceQueue(device_, family, 0, &queue_);
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pool.queueFamilyIndex = family;
+        if (vk_.CreateCommandPool(device_, &pool, nullptr, &pool_) != VK_SUCCESS) return pool_ = VK_NULL_HANDLE, false;
+        VkPhysicalDeviceMemoryProperties kinds;
+        memory_kinds(physical, &kinds);
+        for (Slot &s : slots_) {
+            VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            buffer.size = kBytes;
+            buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            if (vk_.CreateBuffer(device_, &buffer, nullptr, &s.buffer) != VK_SUCCESS) return s.buffer = VK_NULL_HANDLE, false;
+            VkMemoryRequirements needs;
+            vk_.GetBufferMemoryRequirements(device_, s.buffer, &needs);
+            VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            memory.allocationSize = needs.size;
+            constexpr VkMemoryPropertyFlags kind = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            while (memory.memoryTypeIndex < kinds.memoryTypeCount &&
+                   (!(needs.memoryTypeBits >> memory.memoryTypeIndex & 1) || (kinds.memoryTypes[memory.memoryTypeIndex].propertyFlags & kind) != kind))
+                ++memory.memoryTypeIndex;
+            if (memory.memoryTypeIndex == kinds.memoryTypeCount || vk_.AllocateMemory(device_, &memory, nullptr, &s.memory) != VK_SUCCESS) return s.memory = VK_NULL_HANDLE, false;
+            VkCommandBufferAllocateInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            commands.commandPool = pool_;
+            commands.commandBufferCount = 1;
+            const VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            if (vk_.BindBufferMemory(device_, s.buffer, s.memory, 0) != VK_SUCCESS || vk_.MapMemory(device_, s.memory, 0, VK_WHOLE_SIZE, 0, &s.mapped) != VK_SUCCESS ||
+                vk_.AllocateCommandBuffers(device_, &commands, &s.commands) != VK_SUCCESS)
+                return false;
+            if (vk_.CreateFence(device_, &fence, nullptr, &s.done) != VK_SUCCESS) return s.done = VK_NULL_HANDLE, false;
+        }
+        return target_.open(ControllerPanel::kWidth, ControllerPanel::kHeight);
+    }
+
+    void draw() {
+        ControllerPanel panel;
+        bool changed = panel.update({});  // at once, so that it is there when the first mission begins
+        while (wanted_) {
+            if (in_mission_) changed = panel.update(input_shown()) || changed;
+            const bool waiting = std::any_of(std::begin(slots_), std::end(slots_), [](const Slot &s) { return s.state == kFull; });
+            const auto free = std::find_if(std::begin(slots_), std::end(slots_), [](const Slot &s) { return s.state == kFree; });
+            if (changed && !waiting && free != std::end(slots_)) {
+                std::memcpy(free->mapped, panel.pixels().data(), kBytes);
+                free->state = kFull;
+                changed = false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(in_mission_ ? 10 : 50));
+        }
+    }
+
+    // Hands over the picture that is ready, if there is one. False: that failed.
+    bool send() {
+        Slot *full = nullptr;
+        for (Slot &s : slots_) {
+            if (s.state == kSent && vk_.WaitForFences(device_, 1, &s.done, VK_TRUE, 0) == VK_SUCCESS && vk_.ResetFences(device_, 1, &s.done) == VK_SUCCESS) s.state = kFree;
+            if (s.state == kFull) full = &s;
+        }
+        if (!full) return true;
+        std::uint32_t i = 0;
+        if (XR_FAILED(xrAcquireSwapchainImage(target_.chain, nullptr, &i))) return false;
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout = 20'000'000;
+        const bool good = xrWaitSwapchainImage(target_.chain, &wait) == XR_SUCCESS && copy(*full, target_.images[i].image);
+        return XR_SUCCEEDED(xrReleaseSwapchainImage(target_.chain, nullptr)) && good;
+    }
+
+    bool copy(Slot &s, VkImage image) {
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vk_.BeginCommandBuffer(s.commands, &begin) != VK_SUCCESS) return false;
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vk_.CmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkBufferImageCopy whole{};
+        whole.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        whole.imageExtent = {ControllerPanel::kWidth, ControllerPanel::kHeight, 1};
+        vk_.CmdCopyBufferToImage(s.commands, s.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        vk_.CmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        if (vk_.EndCommandBuffer(s.commands) != VK_SUCCESS) return false;
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &s.commands;
+        if (vk_.QueueSubmit(queue_, 1, &submit, s.done) != VK_SUCCESS) return false;
+        s.state = kSent;
+        in_headset_ = true;
+        return true;
+    }
+
+    // Fixed to the seat like the rest of the cockpit, each turned towards the player's eyes.
+    const XrCompositionLayerQuad *place(const Seat &chair) {
+        for (int hand = 0; hand < 2; ++hand) {
+            const float side = hand ? kSide * scale_ : -kSide * scale_, forward = std::hypot(1.0f, side);
+            const float aside = std::atan(side), down = std::atan(kDown * scale_ / forward), lean = hand ? kLean : -kLean;
+            const float wide = kWide * scale_ * kAway * std::cos(aside) * std::cos(down);
+            const XrQuaternionf towards = times(about_y(chair.yaw - aside), {std::sin(-down / 2), 0, 0, std::cos(down / 2)});
+            const XrVector3f away = turned(towards, {0, 0, -kAway});
+            XrCompositionLayerQuad &quad = quads_[hand];
+            quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            quad.space = g_space;
+            quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            quad.subImage = target_.whole();
+            quad.subImage.imageRect.extent.width /= 2;
+            quad.subImage.imageRect.offset.x = hand * quad.subImage.imageRect.extent.width;
+            quad.pose = {times(towards, {0, 0, std::sin(lean / 2), std::cos(lean / 2)}), {chair.place.x + away.x, chair.place.y + away.y, chair.place.z + away.z}};
+            quad.size = {wide, wide * ControllerPanel::kHeight * 2 / ControllerPanel::kWidth};
+        }
+        return quads_;
+    }
+
+    struct {
+        PFN_vkGetDeviceQueue GetDeviceQueue;
+        PFN_vkCreateCommandPool CreateCommandPool;
+        PFN_vkDestroyCommandPool DestroyCommandPool;
+        PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
+        PFN_vkBeginCommandBuffer BeginCommandBuffer;
+        PFN_vkEndCommandBuffer EndCommandBuffer;
+        PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
+        PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+        PFN_vkQueueSubmit QueueSubmit;
+        PFN_vkCreateFence CreateFence;
+        PFN_vkDestroyFence DestroyFence;
+        PFN_vkWaitForFences WaitForFences;
+        PFN_vkResetFences ResetFences;
+        PFN_vkCreateBuffer CreateBuffer;
+        PFN_vkDestroyBuffer DestroyBuffer;
+        PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements;
+        PFN_vkAllocateMemory AllocateMemory;
+        PFN_vkFreeMemory FreeMemory;
+        PFN_vkBindBufferMemory BindBufferMemory;
+        PFN_vkMapMemory MapMemory;
+    } vk_{};
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    VkCommandPool pool_ = VK_NULL_HANDLE;
+    Slot slots_[3];
+    unsigned troubles_ = 0;
+    float scale_ = 1;
+    Target target_;
+    XrCompositionLayerQuad quads_[2] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
+    std::thread artist_;
+    std::atomic<bool> wanted_{false}, in_mission_{false};
+    bool in_headset_ = false;  // a picture has arrived there
+} g_panel;
+
+void start_panel(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t queue_family) { g_panel.start(instance, physical, device, queue_family); }
+
 void ask_for_rate() {
     if (!g_has_rates) return;
     failed(proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB")(g_session, kWantedRate), "refresh rate");
@@ -392,14 +639,16 @@ bool begin() {
     return true;
 }
 
-void end(const XrCompositionLayerBaseHeader *layer) {
+// `above` are two that are drawn over `layer` and not without it.
+void end(const XrCompositionLayerBaseHeader *layer, const XrCompositionLayerQuad *above = nullptr) {
     if (!g_frame_open) return;
     g_frame_open = false;
     XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
     info.displayTime = g_frame.predictedDisplayTime;
     info.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    info.layerCount = layer ? 1 : 0;
-    info.layers = &layer;
+    const XrCompositionLayerBaseHeader *const layers[] = {layer, reinterpret_cast<const XrCompositionLayerBaseHeader *>(above), reinterpret_cast<const XrCompositionLayerBaseHeader *>(above ? above + 1 : nullptr)};
+    info.layerCount = !layer ? 0 : above ? 3 : 1;
+    info.layers = layers;
     failed(xrEndFrame(g_session, &info), "xrEndFrame");
 }
 
@@ -435,9 +684,11 @@ void show_pair(std::uint32_t tag, std::uint32_t width, std::uint32_t height, voi
     if (!g_frame_open) return;
     const bool ok = g_left_ok && g_eyes[1].fill(width, height, copy);
     Pair pair;
+    Seat chair;
     {
         const std::lock_guard lock(g_mutex);
         pair = g_pairs[number % 16];
+        chair = g_seat;
     }
     XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     const float half = std::atan(pair.view.tan_x), high = std::atan(pair.view.tan_y);
@@ -452,7 +703,8 @@ void show_pair(std::uint32_t tag, std::uint32_t width, std::uint32_t height, voi
     layer.space = g_space;
     layer.viewCount = 2;
     layer.views = views;
-    end(ok && pair.number == number ? reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer) : nullptr);
+    const bool good = ok && pair.number == number;
+    end(good ? reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer) : nullptr, good ? g_panel.layers(chair, pair.view) : nullptr);
     count(number);
     {
         const std::lock_guard lock(g_mutex);
@@ -466,6 +718,7 @@ void show_pair(std::uint32_t tag, std::uint32_t width, std::uint32_t height, voi
 }
 
 void show_screen(std::uint32_t width, std::uint32_t height, void (*copy)(VkImage)) {
+    g_panel.rest();
     if (g_frame_open) end(nullptr);
     if (!begin()) return;
     XrCompositionLayerQuad layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -508,6 +761,7 @@ void close() {
     input_stop();
     if (g_session) {
         if (g_frame_open) end(nullptr);
+        g_panel.stop();
         for (Target *t : {&g_eyes[0], &g_eyes[1], &g_screen}) t->close();
         xrDestroySession(g_session);
         g_session = XR_NULL_HANDLE;

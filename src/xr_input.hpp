@@ -3,6 +3,7 @@
 
 #include <openxr/openxr.h>
 
+#include "controller_panel.hpp"
 #include "headset_pad.hpp"
 
 namespace ggb::xr {
@@ -19,5 +20,7 @@ void input_stop();
 // From any thread, between input_start and input_stop; does nothing at other times.
 bool input_read(headset_pad::State &state, bool &recentre);
 void input_rumble(double strong, bool weak);
+// What the player presses right now, for the picture of the controllers.
+Controllers input_shown();
 
 }  // namespace ggb::xr

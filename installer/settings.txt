@@ -9,5 +9,8 @@ textures = yes
 # The stick that moves the mech: right (as on the PS2) or left. The other one aims.
 move_stick = right
 
+# Your controllers, drawn in the cockpit with what you press lit up: yes or no.
+controllers = yes
+
 # Graphics: auto is the normal way. careful is slower, only for trying.
 graphics = auto

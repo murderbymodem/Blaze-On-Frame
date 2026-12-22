@@ -88,6 +88,8 @@ the recompiled game, and changes to the recompiler in `patches/`:
   Camera and objects are blended in between.
 - **The wide view:** the headset shows about 120 degrees, the original 55. The gun and
   the cockpit are placed so that they frame the wide view like the original did.
+- **Your controllers in the cockpit:** two levers in the red of the original's display, on
+  which everything you press lights up. `controllers = no` in `settings.txt` hides them.
 - **Steam Frame controllers, HD textures** (a texture pack by callofcthuloo, optional) **and the
   installer.**
 

@@ -56,6 +56,7 @@ XrSession g_session = XR_NULL_HANDLE;
 std::mutex g_mutex;
 unsigned g_syncs = 0, g_failed_syncs = 0;
 std::uint16_t g_pressed = 0;
+Controllers g_shown;
 
 bool failed(XrResult r, const char *what) {
     if (XR_SUCCEEDED(r)) return false;
@@ -240,6 +241,7 @@ void input_start(XrSession session) {
 
 void input_stop() {
     const std::lock_guard lock(g_mutex);
+    g_shown = {};
     g_session = XR_NULL_HANDLE;
     g_set = XR_NULL_HANDLE;  // goes with the instance
 }
@@ -258,6 +260,7 @@ bool input_read(headset_pad::State &state, bool &recentre) {
     ++g_syncs;
     if (const XrResult r = xrSyncActions(g_session, &info); r != XR_SUCCESS) {  // also while a system menu has the controllers
         ++g_failed_syncs;
+        if (r == XR_SESSION_NOT_FOCUSED) g_shown = {};
         if (r == XR_SESSION_NOT_FOCUSED || std::chrono::steady_clock::now() - answered > kPatience) return false;
         state = before;
         return true;
@@ -267,7 +270,10 @@ bool input_read(headset_pad::State &state, bool &recentre) {
     for (const Button &b : g_buttons)
         if (boolean(b.action)) state.pressed |= b.bit;
     for (Trigger &t : g_triggers) {
-        t.down = amount(t.action) >= (t.down ? t.off : t.on);
+        const float pulled = amount(t.action);
+        t.down = pulled >= (t.down ? t.off : t.on);
+        if (t.bit == kL1) g_shown.trigger[0] = pulled;
+        if (t.bit == kR1) g_shown.trigger[1] = pulled;
         if (t.down) state.pressed |= t.bit;
     }
     // GGB_MOVE=left: the left stick moves and the right one aims, in missions.
@@ -275,6 +281,11 @@ bool input_read(headset_pad::State &state, bool &recentre) {
     const int left = swap && ps2::g_eye_pictures ? 1 : 0;
     stick(left, state.lx, state.ly);
     stick(1 - left, state.rx, state.ry);
+    // as the controllers are held, whatever the game makes of it
+    using C = Controllers;
+    constexpr std::uint16_t bits[C::kButtons] = {kUp, kRight, kDown, kLeft, kSelect, kL3, kL2, kCross, kCircle, kSquare, kTriangle, kStart, kR3, kR2};
+    for (std::size_t b = 0; b < C::kButtons; ++b) g_shown.pressed[b] = state.pressed & bits[b];
+    for (std::size_t hand = 0; hand < 2; ++hand) g_shown.stick[hand] = {g_told[hand].x / g_told[hand].reach, g_told[hand].y / g_told[hand].reach};
     // Both sticks pushed in: straight ahead is where the player looks now. The game gets neither.
     static bool held = false;
     constexpr std::uint16_t both = kL3 | kR3;
@@ -299,6 +310,11 @@ std::string input_told() {
     for (Stick &s : g_told) s.furthest = 0, s.reads = s.misses = s.pushed = 0;
     g_syncs = g_failed_syncs = 0, g_pressed = 0;
     return text;
+}
+
+Controllers input_shown() {
+    const std::lock_guard lock(g_mutex);
+    return g_session ? g_shown : Controllers{};
 }
 
 void input_rumble(double strong, bool weak) {

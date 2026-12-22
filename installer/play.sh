@@ -35,6 +35,7 @@ export PS2_GS=pcsx2 PS2_NO_LOG_COPY=1
 PS2_SCALE="$(setting resolution 3)"; export PS2_SCALE
 if [ "$(setting textures yes)" = yes ] && [ -f textures/.complete ]; then export PS2_GS_TEXTURES="$here/textures"; fi
 GGB_MOVE="$(setting move_stick right)"; export GGB_MOVE
+if [ "$(setting controllers yes)" = yes ]; then export GGB_CONTROLLERS=1; fi
 if [ "${1:-}" != --flat ]; then export GGB_XR=1 GGB_XR_LOG=1; fi
 
 # For trying: "sysmem" keeps the headset's graphics driver (Mesa's Turnip) from drawing

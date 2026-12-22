@@ -389,6 +389,19 @@ Without a headset: `GGB_STEREO=0.32` sets half the distance between the eyes,
 `GGB_EYES=<folder>,<number>,<every>` writes both eyes' pictures, `GGB_LENS=50,50,50,50` sets the lens
 (degrees left, right, up, down), `GGB_LOOK=yaw,pitch,roll` turns the head.
 
+### The controllers in the cockpit
+
+Not part of the original (`controllers` in `settings.txt`, `GGB_CONTROLLERS=1`).
+
+- `src/controller_panel.hpp` draws both into a picture of 768 x 384, in the red of the
+  ladders. Only what changed is drawn again. `tests/test_controller_panel.cpp` tests it.
+- `Panel` in `src/xr.cpp` hands it to the headset as two layers above the mission, fixed to
+  the seat, 1.3 m away: before the gun, which they can cover. A thread of its own draws
+  and copies. What is left for the drawing thread took 0.4 ms for each pair of pictures on
+  a computer that was short of time.
+- They stand on the ends of the middle instrument. Their place is right for the Steam
+  Frame's view, and moves with the size of other views.
+
 ### Controllers
 
 `src/xr_input.cpp` asks OpenXR for the Steam Frame's controllers
@@ -429,6 +442,8 @@ project. Three changes to PCSX2's code, in `patches/3-headset.patch`:
 - [ ] Do all missions run, and does scenery stay complete in them?
 - [ ] Does the crosshair stay right with the other weapons and while zoomed in?
 - [ ] Are night vision, zoom and explosions drawn correctly?
+- [ ] Do the drawn controllers look right in the headset, and does it keep 72 pairs a second
+  with them?
 - [x] Are the graphics faults gone on the headset with the repair? Yes: 0 in a session of
   almost 7 minutes with over 5 minutes of a mission (2026-12-22, version `46fda25`).
   Before it, all 37 runs of the checks with the game had some.
