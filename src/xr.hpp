@@ -22,6 +22,9 @@ unsigned rate();
 // The game starts a new pair of pictures: waits for its turn and looks where the
 // head will be. `pair` counts up from 1. False: no headset (any more).
 bool next_pair(std::uint32_t pair, View &view);
+// The game draws its cockpit in this pair. Where it does not (game over, scenes seen from
+// outside), the controllers are not shown either.
+void cockpit_drawn(std::uint32_t pair);
 // What the sticks did since the last call, for the log.
 std::string input_told();
 

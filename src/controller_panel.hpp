@@ -1,5 +1,5 @@
-// Draws the headset's two controllers as part of the cockpit's display: lines in the
-// red of its two ladders, as transparent as they are, and full of light where pressed.
+// Draws the headset's two controllers as part of the cockpit's display: the same red
+// light in front of the scene as its lines and ladders, and more of it where pressed.
 // The left half of the picture is the left controller, the right half the right one.
 //
 // Plain arithmetic on a picture in memory, without a graphics chip. Only the part
@@ -57,11 +57,15 @@ public:
 private:
     struct Point { float x, y; };
     struct Box { int left, top, right, bottom; };
-    struct Colour { float r, g, b; };  // light, not coded: 1 is white
+    struct Light { float r, g, b, a; };  // what it adds (not coded: 1 is white), and how much it covers
     struct Pixel { float r = 0, g = 0, b = 0, a = 0; };
 
-    static constexpr Colour kLine{0.90f, 0.060f, 0.125f}, kLit{1.0f, 0.105f, 0.15f}, kDark{0.02f, 0.002f, 0.004f};
-    static constexpr float kThin = 2.8f, kHead = 92, kBumperIn = 101, kBumperOut = 111, kTriggerIn = 119, kTriggerOut = 135, kReach = 0.86f;  // the last: half the arcs' angle
+    // The game draws its display as light on top of the scene, in screen values from 0 to 255:
+    // the frame's thin lines are scene + (108, 18, 36), the ladders 0.8 * scene + (122, 21, 40).
+    // A headset adds up real light instead. These come closest over the game's skies and sand.
+    static constexpr Light kFrame{0.42f, 0.030f, 0.065f, 0}, kLadder{0.46f, 0.015f, 0.055f, 0.2f};
+    static constexpr Light kLit{0.90f, 0.050f, 0.085f, 0.5f}, kGlow{0.55f, 0.030f, 0.055f, 0}, kDark{0.01f, 0.001f, 0.002f, 1};
+    static constexpr float kThin = 2.8f, kBold = 3.6f, kHead = 92, kBumperIn = 101, kBumperOut = 111, kTriggerIn = 119, kTriggerOut = 135, kReach = 0.86f;  // the last: half the arcs' angle
     static constexpr float kButtonSize = 13, kStickSize = 24, kStickWay = 9;
 
     static Point centre(int hand) { return {hand ? 576.0f : 192.0f, 158}; }
@@ -126,7 +130,7 @@ private:
         const Point c = centre(hand);
         const float x = (hand ? p.x - c.x : c.x - p.x) - 30 - (p.y - c.y) * -0.03f, y = p.y - c.y;
         const float w = 48 - (y - 60) * 0.045f;
-        return std::max(std::fabs(x) - w, std::max(60 - y, y - 400));
+        return std::max(std::fabs(x) - w, std::max(20 - y, y - 400));
     }
     static float body(Point p, int hand) {
         const float a = circle(p, centre(hand), kHead), b = grip(p, hand), k = 14;  // joined softly
@@ -136,14 +140,14 @@ private:
 
     // --- light on the picture
 
-    static void lay(Pixel &under, Colour c, float a) {
-        const float rest = 1 - a;
-        under = {c.r * a + under.r * rest, c.g * a + under.g * rest, c.b * a + under.b * rest, a + under.a * rest};
+    static void lay(Pixel &under, Light l, float amount) {
+        const float rest = 1 - l.a * amount;
+        under = {l.r * amount + under.r * rest, l.g * amount + under.g * rest, l.b * amount + under.b * rest, l.a * amount + under.a * rest};
     }
     static float inside(float d) { return std::clamp(0.5f - d, 0.0f, 1.0f); }
     static float stroke(float d, float width) { return inside(std::fabs(d) - width / 2); }
-    // Around a line or a filled shape, so that it can be seen in front of bright sand.
-    static float shade(float d) { return 0.16f * std::clamp(1 - (d - 0.5f) / 4, 0.0f, 1.0f); }
+    // The soft dark edge the ladders have.
+    static float shade(float d) { return 0.16f * std::clamp(1 - (d - 1.2f) / 3, 0.0f, 1.0f); }
     static float glow(float d) {
         const float near = std::clamp(1 - d / 11, 0.0f, 1.0f);
         return 0.45f * near * near;
@@ -153,8 +157,8 @@ private:
     static void control(Pixel &pixel, float d, bool lit, float strength = 1) {
         if (d > 12) return;
         lay(pixel, kDark, shade(std::fabs(d)) * strength);
-        if (lit) lay(pixel, kLit, glow(std::max(d, 0.0f))), lay(pixel, kLit, 0.9f * inside(d));
-        else lay(pixel, kLine, 0.72f * stroke(d, kThin) * strength);
+        if (lit) lay(pixel, kGlow, glow(std::max(d, 0.0f))), lay(pixel, kLit, inside(d));
+        else lay(pixel, kLadder, stroke(d, kBold) * strength);
     }
 
     static float letter(Point p, int button) {
@@ -177,9 +181,8 @@ private:
         const Point c = centre(hand);
         const float fade = std::clamp((static_cast<float>(kHeight) - 14 - p.y) / 90, 0.0f, 1.0f);
         const float around_body = body(p, hand);
-        lay(pixel, kLine, 0.07f * inside(around_body) * fade);
-        lay(pixel, kDark, shade(std::fabs(around_body)) * fade);
-        lay(pixel, kLine, 0.66f * stroke(around_body, kThin) * fade);
+        lay(pixel, kFrame, 0.05f * inside(around_body) * fade);
+        lay(pixel, kFrame, stroke(around_body, kThin) * fade);
         const float from_centre = std::hypot(p.x - c.x, p.y - c.y);
         if (p.y < c.y && from_centre > kBumperIn - 13) {
             control(pixel, arc(p, c, kBumperIn, kBumperOut, -kReach, kReach), shown_.pressed[hand ? C::kRightBumper : C::kLeftBumper]);
@@ -189,8 +192,8 @@ private:
             if (pulled > 0) {
                 const float way = 2 * (kReach - 0.03f) * pulled, end = kReach - 0.03f;
                 const float d = hand ? arc(p, c, kTriggerIn + 3, kTriggerOut - 3, end - way, end) : arc(p, c, kTriggerIn + 3, kTriggerOut - 3, -end, way - end);
-                lay(pixel, kLit, glow(std::max(d, 0.0f)) * pulled);
-                lay(pixel, kLit, 0.9f * inside(d));
+                lay(pixel, kGlow, glow(std::max(d, 0.0f)) * pulled);
+                lay(pixel, kLit, inside(d));
             }
         }
         if (around_body > 0) return pixel;
@@ -201,7 +204,7 @@ private:
             for (const int b : {C::kA, C::kB, C::kX, C::kY}) {
                 const float d = circle(p, place(b), kButtonSize - 1);
                 control(pixel, d, shown_.pressed[b]);
-                if (d < 0) lay(pixel, shown_.pressed[b] ? kDark : kLine, 0.8f * inside(letter(p, b) - 0.9f));
+                if (d < 0) lay(pixel, shown_.pressed[b] ? kDark : kLadder, 0.8f * inside(letter(p, b) - 0.9f));
             }
         } else {
             const Point m = group;
@@ -225,7 +228,7 @@ private:
         const float d = circle(p, cap, kStickSize - 5);
         const bool moved = std::hypot(way[0], way[1]) > 0.15f, down = shown_.pressed[hand ? C::kRightStick : C::kLeftStick];
         control(pixel, d, down);
-        if (moved && !down) lay(pixel, kLit, glow(std::fabs(d))), lay(pixel, kLit, stroke(d, kThin + 0.8f));
+        if (moved && !down) lay(pixel, kGlow, glow(std::fabs(d))), lay(pixel, kLit, stroke(d, kThin + 0.8f));
         return pixel;
     }
 
@@ -233,7 +236,7 @@ private:
         for (int y = where.top; y < where.bottom; ++y)
             for (int x = where.left; x < where.right; ++x) {
                 Pixel p = look({static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f});
-                if (p.a < 0.5f / 255) p = {};
+                if (std::max({p.a, p.r, p.g, p.b}) < 0.5f / 255) p = {};
                 std::uint8_t *to = &pixels_[(static_cast<std::size_t>(y) * kWidth + static_cast<std::size_t>(x)) * 4];
                 to[0] = coded(p.r), to[1] = coded(p.g), to[2] = coded(p.b);
                 to[3] = static_cast<std::uint8_t>(std::lround(std::clamp(p.a, 0.0f, 1.0f) * 255));

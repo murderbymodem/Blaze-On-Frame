@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <string>
 
@@ -38,8 +39,13 @@ int main(int count, char **words) {
         fresh.update(now);
         if (fresh.pixels() != kept.pixels()) return std::printf("FAIL  picture %d has remains of the one before\n", i), 1;
     }
-    for (std::size_t i = 0; i < kept.pixels().size(); i += 4)
-        if (!kept.pixels()[i + 3] && (kept.pixels()[i] || kept.pixels()[i + 1] || kept.pixels()[i + 2])) return std::printf("FAIL  light where nothing is\n"), 1;
+    // Nothing may be left around the two: the edges, where the picture is cut, and the gap in the middle.
+    for (int y = 0; y < ControllerPanel::kHeight; ++y)
+        for (int x = 0; x < ControllerPanel::kWidth; ++x) {
+            const bool edge = y < 2 || y > ControllerPanel::kHeight - 3 || x < 2 || x > ControllerPanel::kWidth - 3 || std::abs(x - ControllerPanel::kWidth / 2) < 3;
+            const std::uint8_t *p = &kept.pixels()[static_cast<std::size_t>(y * ControllerPanel::kWidth + x) * 4];
+            if (edge && (p[0] || p[1] || p[2] || p[3])) return std::printf("FAIL  light at the edge, %d %d\n", x, y), 1;
+        }
     std::printf("ok    %d changes, %.2f ms each, %.2f ms at most\n", changes, took / 400, most);
     took = 0;
     for (int i = 0; i < 100; ++i) {

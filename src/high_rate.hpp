@@ -150,7 +150,9 @@ public:
 
     // The world is drawn; the cockpit's instruments follow.
     void cockpit_start() {
-        if (drawing_) in_cockpit_ = true;
+        if (!drawing_) return;
+        in_cockpit_ = true;
+        if (headset_) xr::cockpit_drawn(number_);
     }
 
     // The world has been drawn; the game now moves it (or not).

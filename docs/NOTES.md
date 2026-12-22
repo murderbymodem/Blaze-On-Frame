@@ -393,12 +393,19 @@ Without a headset: `GGB_STEREO=0.32` sets half the distance between the eyes,
 
 Not part of the original (`controllers` in `settings.txt`, `GGB_CONTROLLERS=1`).
 
-- `src/controller_panel.hpp` draws both into a picture of 768 x 384, in the red of the
-  ladders. Only what changed is drawn again. `tests/test_controller_panel.cpp` tests it.
+- `src/controller_panel.hpp` draws both into a picture of 768 x 384, as light on
+  top of the scene, like the game's own display. Only what changed is drawn again. `tests/test_controller_panel.cpp` tests it.
 - `Panel` in `src/xr.cpp` hands it to the headset as two layers above the mission, fixed to
   the seat, 1.3 m away: before the gun, which they can cover. A thread of its own draws
   and copies. What is left for the drawing thread took 0.4 ms for each pair of pictures on
   a computer that was short of time.
+- The game's colours, measured by drawing one picture with and without them (0 to 255 on
+  the screen): the frame's thin lines are scene + (108, 18, 36), the ladders about
+  0.8 x scene + (122, 21, 40), the compass scene + (125, 31, 24). The headset adds up light,
+  not screen values, so the numbers in the code are the closest over sky, sand and metal.
+- They are shown only in pictures in which the game draws its cockpit: the mission loop
+  calls `0x0022FA38` when the view (`0x00489590`) has 1 at `+184` and 0 at `+192`. At game
+  over `+192` becomes 2, and both disappear in the same picture.
 - They stand on the ends of the middle instrument. Their place is right for the Steam
   Frame's view, and moves with the size of other views.
 
@@ -442,8 +449,9 @@ project. Three changes to PCSX2's code, in `patches/3-headset.patch`:
 - [ ] Do all missions run, and does scenery stay complete in them?
 - [ ] Does the crosshair stay right with the other weapons and while zoomed in?
 - [ ] Are night vision, zoom and explosions drawn correctly?
-- [ ] Do the drawn controllers look right in the headset, and does it keep 72 pairs a second
-  with them?
+- [x] Does the headset keep 72 pairs a second with the drawn controllers? Yes (11 minutes, no
+  graphics faults).
+- [ ] Do they blend in with the cockpit in the headset since they were drawn as light?
 - [x] Are the graphics faults gone on the headset with the repair? Yes: 0 in a session of
   almost 7 minutes with over 5 minutes of a mission (2026-12-22, version `46fda25`).
   Before it, all 37 runs of the checks with the game had some.

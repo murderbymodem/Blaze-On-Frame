@@ -58,6 +58,7 @@ struct Pair {
     std::uint32_t number = 0;
     View view{};          // as the game sees it, from straight ahead
     XrPosef head{{0, 0, 0, 1}, {0, 0, 0}};  // the same place as the headset sees it
+    bool cockpit = false;  // the game draws its cockpit in it
 };
 std::mutex g_mutex;
 std::condition_variable g_shown;
@@ -704,7 +705,7 @@ void show_pair(std::uint32_t tag, std::uint32_t width, std::uint32_t height, voi
     layer.viewCount = 2;
     layer.views = views;
     const bool good = ok && pair.number == number;
-    end(good ? reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer) : nullptr, good ? g_panel.layers(chair, pair.view) : nullptr);
+    end(good ? reinterpret_cast<const XrCompositionLayerBaseHeader *>(&layer) : nullptr, good && pair.cockpit ? g_panel.layers(chair, pair.view) : nullptr);
     count(number);
     {
         const std::lock_guard lock(g_mutex);
@@ -806,6 +807,11 @@ constexpr Link kLink{create_instance, physical_device, create_device, device_rea
 
 bool running() { return g_running; }
 unsigned rate() { return g_rate; }
+
+void cockpit_drawn(std::uint32_t number) {
+    const std::lock_guard lock(g_mutex);
+    if (Pair &pair = g_pairs[number % 16]; pair.number == number) pair.cockpit = true;
+}
 
 bool next_pair(std::uint32_t number, View &view) {
     if (!g_running) return false;
