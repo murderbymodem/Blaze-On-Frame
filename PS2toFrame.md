@@ -33,7 +33,7 @@ measurements are in [docs/NOTES.md](docs/NOTES.md). This file contains no game c
 | To | Steam Frame: Snapdragon 8 Gen 3 (ARM64), Adreno 750, SteamOS, OpenXR, Vulkan |
 | Recompiler | [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp), pinned to `265be956` in `scripts/setup.sh` |
 | Renderer | PCSX2's hardware renderer, which the recompiler includes |
-| Our part | 15 hooks in the game, the code in `src/`, three patches in `patches/`, the installer |
+| Our part | 23 hooks in the game, the code in `src/`, three patches in `patches/`, the installer |
 
 The way of one picture:
 

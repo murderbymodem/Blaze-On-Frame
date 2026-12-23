@@ -77,7 +77,7 @@ console) and [PCSX2](https://github.com/PCSX2/pcsx2) (graphics).
 
 ### What this project adds
 
-None of this exists in the original. It is new code in `src/`, called from 15 places in
+None of this exists in the original. It is new code in `src/`, called from 23 places in
 the recompiled game, and changes to the recompiler in `patches/`:
 
 - **VR:** each picture is sent by the game once and drawn twice, once per eye. The
@@ -152,6 +152,8 @@ something else.
 
 - **Only the training mission has been played** for longer on the headset.
 - **Smoke, fire and shots** move 60 times per second, not 72.
+- **Friend and enemy boxes** can take a moment to appear on distant units. That is how the
+  original works: beyond 250 to 300 m, the gun has to point straight at a unit first.
 - The left cockpit gauge is orange, but yellow with a second, independent renderer. Which
   is right on a real PS2 is not known.
 

@@ -5,7 +5,7 @@ it to the Steam library with its cover, and Steam starts it in VR (December 2026
 
 ## What the player does
 
-1. Copies `BlazeOnFrame-aarch64.AppImage` to the headset and opens it in
+1. Copies `BlazeOnFrame-<version>-aarch64.AppImage` to the headset and opens it in
    desktop mode.
 2. Picks their own disc image: `.iso` or `.bin`.
 3. Chooses whether to add the HD textures and the Steam entry, and presses Start.
@@ -15,7 +15,7 @@ Opening the file again offers: play, renew the Steam entry, set up again, take
 it out of Steam. If it does not start, FUSE may be missing:
 
 ```bash
-./BlazeOnFrame-aarch64.AppImage --appimage-extract-and-run
+./BlazeOnFrame-*-aarch64.AppImage --appimage-extract-and-run
 ```
 
 ## What is in it, and what is not
@@ -81,7 +81,7 @@ beside the game. `scripts/collect_sources.py` makes the source package.
 ### Before a release
 
 1. `installer/check-*.sh` and a played mission on the headset, with no graphics faults.
-2. Commit everything, then `git tag -a v0.1.0 -m "..."`: the tag becomes the version.
+2. Commit everything, then `git tag -a v1.0.0 -m "..."`: the tag becomes the version.
 3. `scripts/build_arm64.sh`, `scripts/build_appimage.sh`, `scripts/build_source_package.sh`.
 4. Make the repository public, or put the source package somewhere else and correct
    `installer/SOURCE.txt` before step 2. The source must be open to everybody who can

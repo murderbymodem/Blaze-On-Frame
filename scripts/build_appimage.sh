@@ -56,7 +56,7 @@ if find "$app" -iname '*slus*' -o -iname '*.iso' -o -iname '*.state' -o -iname '
   echo "the files above come from the game; stopping" >&2; exit 1
 fi
 
-out="$root/dist/BlazeOnFrame-aarch64.AppImage"
+out="$root/dist/BlazeOnFrame-$version-aarch64.AppImage"
 rm -f "$folder/squashfs"
 mksquashfs "$app" "$folder/squashfs" -root-owned -noappend -comp zstd -Xcompression-level 15 -b 1M -quiet -no-progress
 cat "$downloads/runtime-aarch64" "$folder/squashfs" > "$out.part"

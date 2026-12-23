@@ -38,7 +38,7 @@ RUNTIME = (('https://github.com/AppImage/type2-runtime/archive/fedfad51acc2860b2
 README = '''Source of Blaze on Frame, version @VERSION@
 ================================================
 
-This belongs to BlazeOnFrame-aarch64.AppImage of the same version. It has no
+This belongs to the BlazeOnFrame AppImage of the same version. It has no
 file of the game.
 
 blaze-on-frame/                this project

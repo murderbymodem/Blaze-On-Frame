@@ -328,6 +328,17 @@ pauses. Short button presses are not lost, and pausing and leaving the mission w
 
 At 72 Hz there are 13.9 ms per picture, for both eyes.
 
+### Boxes around units
+
+Read in the game's code and compared with memory snapshots of our version, December 2026.
+
+- `0x00428428` fills the list of boxes (`0x00482430`, 32 bytes each, count `0x00488668`). `0x0042D6FC` calls it once
+  every 13 steps, so 4.6 times a second.
+- `0x00428380` decides who gets one: some types within 300 m, most others within 250 m, and at any distance the unit the
+  gun points at (`+0x670` of the player). Never closer than 10 m or more than 60 degrees off the aim.
+- `0x0040ADFC` finds that unit with a ray of 80 pieces of 10 m, one piece per step, so one sweep takes up to 1.3 s.
+- Units outside the picture get no box. The wide view therefore shows more boxes than the original, not fewer.
+
 ### Units and the enemy counter
 
 | Address | What it is |
