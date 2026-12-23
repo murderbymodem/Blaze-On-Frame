@@ -198,6 +198,12 @@ headset; that package contains game code, so never share it.
 recompiled game code. `.gitignore` blocks the usual names, but check
 `git status` before each commit.
 
+## Credits
+
+A project by [murderbymodem](https://github.com/murderbymodem), made with
+[Claude](https://github.com/claude) and tested on a real Steam Frame. It stands on the work
+of others: see [HD textures](#hd-textures) and [License](#license).
+
 ## License
 
 [GPL-3.0](LICENSE). Two projects do most of the work here, and both are changed copies:
