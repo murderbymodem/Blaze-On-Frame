@@ -15,6 +15,16 @@ part of Valve's Verified program.
 > pictures per second with head tracking, sound and the headset's controllers. The
 > later missions have not been tested yet. Known problems are [below](#known-problems).
 
+![Firing at an enemy: the right lever's trigger is lit](docs/pictures/firing.jpg)
+
+| Walking past an enemy | Free look: the head turned to the right, the gun still aims ahead |
+| --- | --- |
+| ![Walking past an enemy](docs/pictures/walking.jpg) | ![Free look](docs/pictures/free-look.jpg) |
+
+*The Steam Frame's full view from side to side, about 120 degrees, cut to 16:9 at the top and
+bottom. The red levers in the cockpit are your controllers. Made on a PC with the same code,
+with the [HD textures](#hd-textures) by callofcthuloo.*
+
 **Contents:** [How it runs](#how-the-game-runs) · [Your own disc](#bring-your-own-disc) ·
 [Controls](#controls) · [Known problems](#known-problems) · [For developers](#for-developers) ·
 [How it was made](PS2toFrame.md)
@@ -84,6 +94,7 @@ the recompiled game, and changes to the recompiler in `patches/`:
   distance the game stores for every point gives the real depth.
 - **Free look:** the head only turns the camera. The mech, its aim and the enemies never
   notice, so the game plays as it always did.
+- **Zoom:** the original's zoom works in the headset too, together with free look.
 - **72 pictures per second:** the world still moves 60 steps per second, as on the PS2.
   Camera and objects are blended in between.
 - **The wide view:** the headset shows about 120 degrees, the original 55. The gun and
@@ -148,6 +159,9 @@ something else.
 | Press one stick | L3, R3 |
 | Press both sticks | Where you look becomes straight ahead |
 
+In a mission, triangle (Y) zooms. `settings.txt` is in `~/.local/share/blaze-on-frame` on the
+headset, or in `~/.local/share/gungriffon-blaze-vr` if an early version set the game up there.
+
 ## Known problems
 
 - **Only the training mission has been played** for longer on the headset.
@@ -202,7 +216,8 @@ under the GPL. What we changed is in `patches/`. [NOTICE.txt](NOTICE.txt) names 
 and the AppImage shows every license under *About and licenses*. Each published AppImage
 comes with a source package (`scripts/build_source_package.sh`).
 
-The licenses cover the programs, not the [HD textures](#hd-textures) and not the game:
+The licenses cover the programs, not the [HD textures](#hd-textures), not the game and not
+what the screenshots show of it:
 never share the game made from your disc.
 This project is not affiliated with or endorsed by Game Arts, Capcom, Working Designs,
 Valve, Sony, the PCSX2 team or the authors of ps2-native-recomp.
