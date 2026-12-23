@@ -113,8 +113,8 @@ One **AppImage** sets the game up on the Steam Frame. It:
    the ones it finds.
 2. **Checks it** is the supported release, and says what is wrong if not.
 3. **Builds the game on your headset** from your own disc, once: it translates and
-   compiles the code there, so the AppImage holds none of it. It can also fetch the HD
-   texture pack from its author's page.
+   compiles the code there, so the AppImage holds none of it. It can also download
+   the HD texture pack.
 4. **Adds the game to your Steam library** as a VR title, with the original cover.
 
 After that you start it from Steam like any other game. More in
@@ -125,12 +125,16 @@ After that you start it from Steam like any other game. More in
 The HD textures are the work of [callofcthuloo](https://gbatemp.net/members/callofcthuloo.718224/),
 not of this project: the
 [Gungriffon Blaze HD texture pack](https://gbatemp.net/threads/gungriffon-blaze-slus-20080-hd-texture-pack-upscale.668367/)
-on GBAtemp. All credit for them goes to callofcthuloo. The pack is optional. The installer downloads
-it from the author's own link and checks that it is the known file.
+on GBAtemp. All credit for them goes to callofcthuloo, and this project uses them with
+their permission.
 
-**Keep a copy of the .zip.** There is only that one link, and it may stop working some day.
-The installer finds the file in your folders, or takes it with *I already have the
-texture pack…*.
+The pack is optional and not part of the AppImage. The installer downloads it from the
+author's own link and checks that it is the known file. If you already have the .zip, the
+installer finds it in your folders, or takes it with *I already have the texture pack…*.
+Keep a copy of it, in case the link stops working some day.
+
+The pack is not under this project's license. Please ask callofcthuloo before you use it for
+something else.
 
 ## Controls
 
@@ -196,6 +200,7 @@ under the GPL. What we changed is in `patches/`. [NOTICE.txt](NOTICE.txt) names 
 and the AppImage shows every license under *About and licenses*. Each published AppImage
 comes with a source package (`scripts/build_source_package.sh`).
 
-The licenses cover the programs, not the game: never share the game made from your disc.
+The licenses cover the programs, not the [HD textures](#hd-textures) and not the game:
+never share the game made from your disc.
 This project is not affiliated with or endorsed by Game Arts, Capcom, Working Designs,
 Valve, Sony, the PCSX2 team or the authors of ps2-native-recomp.

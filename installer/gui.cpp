@@ -432,7 +432,7 @@ void show(Page page) {
         g_message = std::string(g_checked ? "This is the right disc." : "The disc is checked when you start.") + " The game is then translated and compiled for this headset. This takes a few minutes, once.";
         g_have_textures = fs::exists(g_game + "/textures/.complete");
         row("HD textures",
-            g_have_textures ? "Already here" : g_pack.empty() ? "Downloads the pack from its author's page: 1.9 GB, needs 4.5 GB free" : "From " + shown(g_pack),
+            g_have_textures ? "Already here" : g_pack.empty() ? "By callofcthuloo. Downloads the pack: 1.9 GB, needs 4.5 GB free" : "From " + shown(g_pack),
             [] {
                 g_want_textures = !g_want_textures;
                 const int at = g_focus;

@@ -29,7 +29,7 @@ SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 PROGRAM = 'SLUS_200.80'
 SHA1 = '516add5b61a7f86199a5db9f920633267e9fbc36'
 OVERLAYS = ['GRIFFON.BIN', 'TITLE.BIN', 'DATABASE.BIN', 'MCCHECK.BIN', 'OPEN.BIN']
-# "Gungriffon Blaze (SLUS-20080) HD Texture Pack" by its author, from their own link in
+# "Gungriffon Blaze (SLUS-20080) HD Texture Pack" by callofcthuloo, from their own link in
 # https://gbatemp.net/threads/gungriffon-blaze-slus-20080-hd-texture-pack-upscale.668367/
 PACK = ('https://www.mediafire.com/file/gfn5dzbt5ev3p5e/', 1941611471, 'ec0e3cea46db9971c3c8aca2ab6081845717236bc7ceacaff1a1f225efae8795')
 # the original cover for the Steam library: a scan of the sleeve, and the logo cut out
@@ -126,8 +126,17 @@ def direct_link(page):
 
 
 def download(what, target, tell):
+    """Tries one address after the other; `what` has one or several."""
+    addresses, size, wanted = what
+    for address in (addresses,) if isinstance(addresses, str) else addresses:
+        if download_from(address, size, wanted, target, tell):
+            return True
+        print('nothing to be had from %s' % address, file=sys.stderr, flush=True)
+    return False
+
+
+def download_from(address, size, wanted, target, tell):
     """Goes on where an earlier try stopped. The file is only used if it is exactly the known one."""
-    address, size, wanted = what
     part = target + '.part'
     for tries in range(6):
         have = os.path.getsize(part) if os.path.exists(part) else 0

@@ -191,8 +191,8 @@ look like the original. Now nothing is added:
 ## 10. HD textures
 
 PCSX2 can replace textures with a pack. The one used here is by
-[callofcthuloo](https://gbatemp.net/members/callofcthuloo.718224/). Players get it from its author; it is not
-part of this project. Three repairs were needed (patch 3):
+[callofcthuloo](https://gbatemp.net/members/callofcthuloo.718224/). The installer gets it from its author's link;
+it is not in the AppImage. Three repairs were needed (patch 3):
 
 - Enlarging a texture pushed its transparency slightly above what the PS2 calls opaque,
   and black boxes appeared behind the readouts. The value is now limited.

@@ -27,13 +27,13 @@ player's own disc. The same goes for pictures.
 | --- | --- |
 | The window (`installer/gui.cpp`) | Game files read from the disc image |
 | Translator, runtime, renderer, OpenXR part | Translated and compiled game |
-| Clang and lld 18 for ARM64, from Ubuntu | HD textures, from their author's page |
+| Clang and lld 18 for ARM64, from Ubuntu | HD textures, from their author's link |
 | Our hooks and code *addresses* | Cover pictures, cut from a scan of the original sleeve |
 
 `scripts/build_appimage.sh` stops if it finds a file from the game in it.
 
 The HD textures and the cover are other people's work, made from the game's
-art, and neither comes with a licence. So they are downloaded from where they
+art, and neither is under a free license. So they are downloaded from where they
 were published, and only used if the checksum is the known one:
 
 - [HD texture pack](https://gbatemp.net/threads/gungriffon-blaze-slus-20080-hd-texture-pack-upscale.668367/)
