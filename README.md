@@ -15,15 +15,12 @@ part of Valve's Verified program.
 > head tracking, sound and the headset's controllers. Known problems are
 > [below](#known-problems).
 
-![Firing at an enemy: the right lever's trigger is lit](docs/pictures/firing.jpg)
-
-| Walking past an enemy | Free look: the head turned to the right, the gun still aims ahead |
+| | |
 | --- | --- |
-| ![Walking past an enemy](docs/pictures/walking.jpg) | ![Free look](docs/pictures/free-look.jpg) |
+| ![The cockpit in a mission, with the gun and the right controller](docs/pictures/cockpit.jpg) | ![Looking left at a mech in a yellow box, past the ladder of the display](docs/pictures/looking-left.jpg) |
 
-*The Steam Frame's full view from side to side, about 120 degrees, cut to 16:9 at the top and
-bottom. The red levers in the cockpit are your controllers. Made on a PC with the same code,
-with the [HD textures](#hd-textures) by callofcthuloo.*
+*Captured on a Steam Frame, with the [HD textures](#hd-textures) by callofcthuloo. The red
+outlines at the bottom are your controllers. The view in the headset is wider than these pictures.*
 
 **Contents:** [How it runs](#how-the-game-runs) · [Your own disc](#bring-your-own-disc) ·
 [Controls](#controls) · [Known problems](#known-problems) · [For developers](#for-developers) ·
