@@ -11,9 +11,9 @@ A fan project, not affiliated with or endorsed by Valve or the game's owners, an
 part of Valve's Verified program.
 
 > **Status: playable on a real Steam Frame.** The game installs from the AppImage,
-> starts from the Steam library in VR, and the training mission plays at 72 pairs of
-> pictures per second with head tracking, sound and the headset's controllers. The
-> later missions have not been tested yet. Known problems are [below](#known-problems).
+> starts from the Steam library in VR, and plays at 72 pairs of pictures per second with
+> head tracking, sound and the headset's controllers. Known problems are
+> [below](#known-problems).
 
 ![Firing at an enemy: the right lever's trigger is lit](docs/pictures/firing.jpg)
 
@@ -164,7 +164,6 @@ headset, or in `~/.local/share/gungriffon-blaze-vr` if an early version set the 
 
 ## Known problems
 
-- **Only the training mission has been played** for longer on the headset.
 - **Smoke, fire and shots** move 60 times per second, not 72.
 - **Friend and enemy boxes** can take a moment to appear on distant units. That is how the
   original works: beyond 250 to 300 m, the gun has to point straight at a unit first.
